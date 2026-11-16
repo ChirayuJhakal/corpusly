@@ -2,22 +2,17 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
 
-from corpusly.config import settings
+from corpusly.database import engine
 from corpusly.routes import documents, workspace
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # startup: runs once, before the first request
-    # row_factory=dict_row: every pooled connection returns rows as dicts keyed by column name.
-    pool = ConnectionPool(conninfo = settings.database_url, min_size = 4, max_size = 10, open=False, kwargs={"row_factory": dict_row})
-    pool.open(wait=True) # open the pool and wait for it to be ready
-    app.state.db_pool = pool
+    with engine.connect(): pass
     yield                       # the app serves requests while paused here
-    pool.close()                # shutdown: runs once, after the last request
+    engine.dispose()             # shutdown: runs once, after the last request
 
 app = FastAPI(lifespan=lifespan)
 

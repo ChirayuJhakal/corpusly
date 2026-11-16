@@ -1,10 +1,12 @@
 import os
-os.environ["DATABASE_URL"] = 'postgresql://corpusly@localhost:5432/corpusly_test'
+
+os.environ["DATABASE_URL"] = 'postgresql+psycopg://corpusly@localhost:5432/corpusly_test'
 from pathlib import Path
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+
 from corpusly.config import settings
 from corpusly.main import app
 

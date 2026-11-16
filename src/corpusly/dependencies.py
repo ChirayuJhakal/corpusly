@@ -1,26 +1,27 @@
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import Depends, Request
-from psycopg import Connection
+from fastapi import Depends
+from sqlalchemy.orm import Session
 
+from corpusly.database import SessionMaker
 from corpusly.repositories.documents import DocumentRepository
 from corpusly.repositories.workspaces import WorkspaceRepository
 
 
-# dependency with yield that borrows one connection from the pool for the lifetime of one request.
+# dependency with yield that borrows one connection. It takes one lazily, at the first query, and that's also when the transaction begins.
 # You never write commit() or rollback() yourself. Because the with block surrounds the yield, the transaction always ends correctly, whichever way the request ends.
-def get_db_connection(request: Request) -> Iterator[Connection]:
-    with request.app.state.db_pool.connection() as conn:
-        yield conn
+def get_session() -> Iterator[Session]:
+    with SessionMaker.begin() as session:
+        yield session
 
 # scope="function" goes here, on the dependency that commits. It makes the code after yield run before the response is sent, so a 200 means the data is saved.
-ConnectionFromPool = Annotated[Connection, Depends(get_db_connection, scope='function')]
+DbSession = Annotated[Session, Depends(get_session, scope='function')]
 
-def get_workspace_repository(conn: ConnectionFromPool) -> WorkspaceRepository:
+def get_workspace_repository(conn: DbSession) -> WorkspaceRepository:
     return WorkspaceRepository(conn)
 
-def get_document_repository(conn: ConnectionFromPool) -> DocumentRepository:
+def get_document_repository(conn: DbSession) -> DocumentRepository:
     return DocumentRepository(conn)
 
 WorkspaceRepo = Annotated[WorkspaceRepository, Depends(get_workspace_repository)]

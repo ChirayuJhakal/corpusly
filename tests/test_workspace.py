@@ -1,5 +1,6 @@
-from fastapi.testclient import TestClient
 import uuid
+
+from fastapi.testclient import TestClient
 
 
 def test_fetch_documents_from_workspace(client: TestClient):

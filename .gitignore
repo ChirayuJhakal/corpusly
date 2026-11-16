@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+/docs/ai-engineering-roadmap.md
+/docs/backend_learning_plan.md.docx
+/docs/backend-phase0-tracker.xlsx
