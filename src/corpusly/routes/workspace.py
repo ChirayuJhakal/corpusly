@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from corpusly.dependencies import WorkspaceRepo
 from corpusly.errors import WorkspaceNameTaken
-from corpusly.models.workspace import WorkspaceReponse, WorkspaceRequest
+from corpusly.schemas.workspace import WorkspaceReponse, WorkspaceRequest
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 

@@ -4,7 +4,7 @@ from uuid import UUID
 from psycopg import Connection, errors
 
 from corpusly.errors import WorkspaceNameTaken
-from corpusly.models.workspace import Workspace
+from corpusly.schemas.workspace import Workspace
 
 
 def _to_workspace(row: dict[str, Any]) -> Workspace:

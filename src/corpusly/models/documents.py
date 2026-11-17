@@ -1,30 +1,26 @@
+import enum
+import uuid
 from datetime import datetime
-from typing import Literal
 
-from pydantic import BaseModel
+from sqlalchemy import DateTime, ForeignKey, Uuid, func, Enum, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-
-class Document(BaseModel):
-    document_id: str
-    workspace_id: str
-    document_name: str
-    status: Literal["pending", "processing", "ready", "failed"] 
-    created_at: datetime
-    updated_at: datetime
+from corpusly.database import Base
 
 
-class DocumentRequest(BaseModel):
-    document_name: str
+class DocumentStatusEnum(str, enum.Enum):
+    pending = 'pending'
+    processing = 'processing'
+    ready = 'ready'
+    failed = 'failed'
 
+class Documents(Base):
+    __tablename__ = 'documents'
 
-class DocumentPatch(BaseModel):
-    document_name: str | None = None
-    status: Literal["pending", "processing", "ready", "failed"] | None = None
-
-
-class DocumentsResponse(BaseModel):
-    documents: list[Document]
-
-
-class DocumentResponse(BaseModel):
-    document: Document
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=func.gen_random_uuid())
+    document_name: Mapped[str] = mapped_column(Text, nullable=False)
+    document_status: Mapped[DocumentStatusEnum] = mapped_column(Enum(DocumentStatusEnum, name="document_status_enum", values_callable=lambda e: [m.value for m in e]), nullable=False, server_default='pending')
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('workspaces.workspace_id', ondelete='CASCADE'))
+    workspace: Mapped["Workspaces"] = relationship(back_populates='documents')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

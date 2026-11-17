@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 
 from corpusly.dependencies import DocumentRepo, WorkspaceRepo
-from corpusly.models.documents import (
+from corpusly.schemas.documents import (
     DocumentPatch,
     DocumentRequest,
     DocumentResponse,

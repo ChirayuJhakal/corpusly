@@ -3,7 +3,7 @@ from uuid import UUID
 
 from psycopg import Connection
 
-from corpusly.models.documents import Document
+from corpusly.schemas.documents import Document
 
 
 def _to_document(row: dict[str, Any]) -> Document:
