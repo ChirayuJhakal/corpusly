@@ -1,11 +1,15 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Uuid, func, Enum, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from corpusly.database import Base
+
+if TYPE_CHECKING:  # for the annotation only; a runtime import would be circular
+    from corpusly.models.workspaces import Workspaces
 
 
 class DocumentStatusEnum(str, enum.Enum):

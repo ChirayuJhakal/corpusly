@@ -1,10 +1,14 @@
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Uuid, func, Text
+from sqlalchemy import DateTime, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from corpusly.database import Base
+
+if TYPE_CHECKING:  # for the annotation only; a runtime import would be circular
+    from corpusly.models.documents import Documents
 
 
 class Workspaces(Base):
