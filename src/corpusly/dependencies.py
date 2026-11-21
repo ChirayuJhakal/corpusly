@@ -18,11 +18,11 @@ def get_session() -> Iterator[Session]:
 # scope="function" goes here, on the dependency that commits. It makes the code after yield run before the response is sent, so a 200 means the data is saved.
 DbSession = Annotated[Session, Depends(get_session, scope='function')]
 
-def get_workspace_repository(conn: DbSession) -> WorkspaceRepository:
-    return WorkspaceRepository(conn)
+def get_workspace_repository(session: DbSession) -> WorkspaceRepository:
+    return WorkspaceRepository(session)
 
-def get_document_repository(conn: DbSession) -> DocumentRepository:
-    return DocumentRepository(conn)
+def get_document_repository(session: DbSession) -> DocumentRepository:
+    return DocumentRepository(session)
 
 WorkspaceRepo = Annotated[WorkspaceRepository, Depends(get_workspace_repository)]
 DocumentRepo = Annotated[DocumentRepository, Depends(get_document_repository)]

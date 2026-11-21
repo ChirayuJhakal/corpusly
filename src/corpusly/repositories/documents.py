@@ -1,62 +1,60 @@
-from typing import Any
 from uuid import UUID
 
-from psycopg import Connection
+from sqlalchemy import func, literal, select, update
+from sqlalchemy.orm import Session
 
+from corpusly.models import Documents
 from corpusly.schemas.documents import Document
 
 
-def _to_document(row: dict[str, Any]) -> Document:
-    # psycopg returns uuid columns as uuid.UUID; the model (and the API) use str.
-    # The column is document_status; every query aliases it back to the API's `status`.
+def _to_document(document: Documents) -> Document:
+    # uuid columns load as uuid.UUID; the schema (and the API) use str.
+    # The ORM attribute is document_status; the API field is `status`.
     return Document(
-        document_id=str(row["document_id"]),
-        workspace_id=str(row["workspace_id"]),
-        document_name=row["document_name"],
-        status=row["status"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
+        document_id=str(document.document_id),
+        workspace_id=str(document.workspace_id),
+        document_name=document.document_name,
+        status=document.document_status,
+        created_at=document.created_at,
+        updated_at=document.updated_at,
     )
 
 
 class DocumentRepository:
-    # conn comes from the pool, which sets row_factory=dict_row, so rows are dicts.
-    def __init__(self, conn: Connection) -> None:
-        self.conn = conn
+    # One Session per request, from get_session; it owns the transaction.
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
     def create(self, workspace_id: UUID, document_name: str) -> Document:
-        row = self.conn.execute(
-            "INSERT INTO documents (workspace_id, document_name) VALUES (%s, %s) "
-            "RETURNING document_id, workspace_id, document_name, "
-            "document_status AS status, created_at, updated_at;",
-            (workspace_id, document_name),
-        ).fetchone()
-        return _to_document(row)
+        new_document = Documents(document_name=document_name, workspace_id=workspace_id)
+        self.session.add(new_document)
+        # flush sends the INSERT now; RETURNING fills in id, status and timestamps.
+        self.session.flush()
+        return _to_document(new_document)
 
     def get(self, workspace_id: UUID, document_id: UUID) -> Document | None:
         # Tenant scoping is in the WHERE clause: another workspace's document is
         # simply not found, so the route returns 404.
-        row = self.conn.execute(
-            "SELECT document_id, workspace_id, document_name, "
-            "document_status AS status, created_at, updated_at "
-            "FROM documents WHERE workspace_id = %s AND document_id = %s;",
-            (workspace_id, document_id),
-        ).fetchone()
-        return _to_document(row) if row is not None else None
+        stmt = select(Documents).where(
+            Documents.workspace_id == workspace_id,
+            Documents.document_id == document_id,
+        )
+        document = self.session.scalars(stmt).one_or_none()
+        return _to_document(document) if document is not None else None
 
     def list_for_workspace(
         self, workspace_id: UUID, limit: int, offset: int
     ) -> list[Document]:
         # document_id breaks ties: rows inserted in one transaction share created_at,
         # and without a total order LIMIT/OFFSET pages can skip or repeat rows.
-        rows = self.conn.execute(
-            "SELECT document_id, workspace_id, document_name, "
-            "document_status AS status, created_at, updated_at "
-            "FROM documents WHERE workspace_id = %s "
-            "ORDER BY created_at, document_id LIMIT %s OFFSET %s;",
-            (workspace_id, limit, offset),
-        ).fetchall()
-        return [_to_document(row) for row in rows]
+        stmt = (
+            select(Documents)
+            .where(Documents.workspace_id == workspace_id)
+            .order_by(Documents.created_at, Documents.document_id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return [_to_document(document) for document in self.session.scalars(stmt)]
 
     def update(
         self,
@@ -68,14 +66,23 @@ class DocumentRepository:
     ) -> Document | None:
         # One statement for a partial update: COALESCE keeps the current value when
         # the field was not sent (None). No row matched -> wrong id or other tenant.
-        row = self.conn.execute(
-            "UPDATE documents SET "
-            "document_name = COALESCE(%s, document_name), "
-            "document_status = COALESCE(%s::document_status_enum, document_status), "
-            "updated_at = now() "
-            "WHERE workspace_id = %s AND document_id = %s "
-            "RETURNING document_id, workspace_id, document_name, "
-            "document_status AS status, created_at, updated_at;",
-            (document_name, status, workspace_id, document_id),
-        ).fetchone()
-        return _to_document(row) if row is not None else None
+        # status is bound with the column's enum type: as a plain str it would be
+        # sent as VARCHAR, and Postgres can't COALESCE varchar with the enum.
+        stmt = (
+            update(Documents)
+            .where(
+                Documents.workspace_id == workspace_id,
+                Documents.document_id == document_id,
+            )
+            .values(
+                document_name=func.coalesce(document_name, Documents.document_name),
+                document_status=func.coalesce(
+                    literal(status, Documents.document_status.type),
+                    Documents.document_status,
+                ),
+                updated_at=func.now(),
+            )
+            .returning(Documents)
+        )
+        document = self.session.scalars(stmt).one_or_none()
+        return _to_document(document) if document is not None else None

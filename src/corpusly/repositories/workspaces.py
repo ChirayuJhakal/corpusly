@@ -1,50 +1,49 @@
-from typing import Any
 from uuid import UUID
 
-from psycopg import Connection, errors
+from psycopg import errors
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from corpusly.errors import WorkspaceNameTaken
+from corpusly.models import Workspaces
 from corpusly.schemas.workspace import Workspace
 
+# ORM objects never leave the repository: callers only ever get Pydantic schemas,
+# so nothing outside can trigger a lazy load.
 
-def _to_workspace(row: dict[str, Any]) -> Workspace:
-    # psycopg returns uuid columns as uuid.UUID; the model (and the API) use str.
+
+def _to_workspace(workspace: Workspaces) -> Workspace:
+    # uuid columns load as uuid.UUID; the schema (and the API) use str.
     return Workspace(
-        workspace_id=str(row["workspace_id"]),
-        workspace_name=row["workspace_name"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
+        workspace_id=str(workspace.workspace_id),
+        workspace_name=workspace.workspace_name,
+        created_at=workspace.created_at,
+        updated_at=workspace.updated_at,
     )
 
 
 class WorkspaceRepository:
-    # conn comes from the pool, which sets row_factory=dict_row, so rows are dicts.
-    def __init__(self, conn: Connection) -> None:
-        self.conn = conn
+    # One Session per request, from get_session; it owns the transaction.
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
     def create(self, workspace_name: str) -> Workspace:
+        new_workspace = Workspaces(workspace_name=workspace_name)
+        self.session.add(new_workspace)
         try:
-            row = self.conn.execute(
-                "INSERT INTO workspaces (workspace_name) VALUES (%s) "
-                "RETURNING workspace_id, workspace_name, created_at, updated_at;",
-                (workspace_name,),
-            ).fetchone()
-        except errors.UniqueViolation as exc:
-            raise WorkspaceNameTaken(workspace_name) from exc
-        return _to_workspace(row)
+            # flush sends the INSERT now, inside this try, and RETURNING fills in
+            # the server-generated id and timestamps. Without it the INSERT would
+            # wait for the commit in get_session, outside this try: 500, not 409.
+            self.session.flush()
+        except IntegrityError as exc:
+            # SQLAlchemy wraps the driver error; .orig is psycopg's own exception.
+            # Only the UNIQUE violation means "name taken"; anything else re-raises.
+            if isinstance(exc.orig, errors.UniqueViolation):
+                raise WorkspaceNameTaken(workspace_name) from exc
+            raise
+        return _to_workspace(new_workspace)
 
     def get(self, workspace_id: UUID) -> Workspace | None:
-        row = self.conn.execute(
-            "SELECT workspace_id, workspace_name, created_at, updated_at "
-            "FROM workspaces WHERE workspace_id = %s;",
-            (workspace_id,),
-        ).fetchone()
-        return _to_workspace(row) if row is not None else None
-
-    def get_by_name(self, workspace_name: str) -> Workspace | None:
-        row = self.conn.execute(
-            "SELECT workspace_id, workspace_name, created_at, updated_at "
-            "FROM workspaces WHERE workspace_name = %s;",
-            (workspace_name,),
-        ).fetchone()
-        return _to_workspace(row) if row is not None else None
+        # session.get checks the identity map before querying.
+        workspace = self.session.get(Workspaces, workspace_id)
+        return _to_workspace(workspace) if workspace is not None else None
