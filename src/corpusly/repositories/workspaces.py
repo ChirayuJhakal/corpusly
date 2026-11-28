@@ -1,12 +1,14 @@
 from uuid import UUID
 
 from psycopg import errors
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from corpusly.errors import WorkspaceNameTaken
 from corpusly.models import Workspaces
-from corpusly.schemas.workspace import Workspace
+from corpusly.repositories.documents import _to_document
+from corpusly.schemas.workspace import Workspace, WorkspaceWithDocuments
 
 # ORM objects never leave the repository: callers only ever get Pydantic schemas,
 # so nothing outside can trigger a lazy load.
@@ -47,3 +49,25 @@ class WorkspaceRepository:
         # session.get checks the identity map before querying.
         workspace = self.session.get(Workspaces, workspace_id)
         return _to_workspace(workspace) if workspace is not None else None
+
+    def get_workspaces_with_documents(
+        self, limit: int, offset: int
+    ) -> list[WorkspaceWithDocuments]:
+        # workspace_id breaks ties: rows created in one transaction share created_at
+        # (now() is the transaction start), so it alone isn't a total order.
+        stmt = (
+            select(Workspaces)
+            .order_by(Workspaces.created_at, Workspaces.workspace_id)
+            .limit(limit)
+            .offset(offset)
+        )
+        # Deliberately naive (Stage 4 "before"): no eager loading, so reading
+        # workspace.documents below lazy-loads each workspace's documents.
+        return [
+            WorkspaceWithDocuments(
+                **_to_workspace(workspace).model_dump(),
+                documents=[_to_document(document) for document in workspace.documents],
+            )
+            for workspace in self.session.scalars(stmt)
+        ]
+

@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from corpusly.schemas.documents import Document
+
 
 class Workspace(BaseModel):
     """A stored workspace. Every field is required: if the repository ever hands
@@ -13,9 +15,21 @@ class Workspace(BaseModel):
     updated_at: datetime
 
 
+class WorkspaceWithDocuments(Workspace):
+    """Only GET /workspaces/ returns this shape. Workspace itself stays flat, so
+    POST and GET /workspaces/{id} are unaffected, and Document never nests a
+    workspace back: a response schema is one shape, not the ORM's two-way graph."""
+
+    documents: list[Document]
+
+
 class WorkspaceRequest(BaseModel):
     workspace_name: str
 
 
 class WorkspaceReponse(BaseModel):
     workspace: Workspace
+
+
+class WorkspaceListResponse(BaseModel):
+    workspaces: list[WorkspaceWithDocuments]
