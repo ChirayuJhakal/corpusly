@@ -25,6 +25,6 @@ class Documents(Base):
     document_name: Mapped[str] = mapped_column(Text, nullable=False)
     document_status: Mapped[DocumentStatusEnum] = mapped_column(Enum(DocumentStatusEnum, name="document_status_enum", values_callable=lambda e: [m.value for m in e]), nullable=False, server_default='pending')
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('workspaces.workspace_id', ondelete='CASCADE'))
-    workspace: Mapped["Workspaces"] = relationship(back_populates='documents')
+    workspace: Mapped["Workspaces"] = relationship(back_populates='documents', lazy="raise")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

@@ -3,7 +3,7 @@ from uuid import UUID
 from psycopg import errors
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from corpusly.errors import WorkspaceNameTaken
 from corpusly.models import Workspaces
@@ -56,13 +56,15 @@ class WorkspaceRepository:
         # workspace_id breaks ties: rows created in one transaction share created_at
         # (now() is the transaction start), so it alone isn't a total order.
         stmt = (
-            select(Workspaces)
+            select(Workspaces).options(selectinload(Workspaces.documents))
             .order_by(Workspaces.created_at, Workspaces.workspace_id)
             .limit(limit)
             .offset(offset)
         )
-        # Deliberately naive (Stage 4 "before"): no eager loading, so reading
-        # workspace.documents below lazy-loads each workspace's documents.
+        # selectinload: one extra query (WHERE workspace_id IN (...)) for all pages'
+        # documents, instead of one per workspace (N+1: 101 -> 2 queries at limit=100).
+        # Not joinedload: for a collection it repeats every workspace column on each
+        # of the ~2,000 joined rows. documents is lazy="raise", so this is required.
         return [
             WorkspaceWithDocuments(
                 **_to_workspace(workspace).model_dump(),
