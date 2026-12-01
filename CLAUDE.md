@@ -45,7 +45,7 @@ This backend later becomes the RAG system. The `chunk` table, the ingestion work
  
 <!-- Update this line as you progress. It tells Claude what you have and haven't learned yet. -->
  
-**Week 1 of 16 — Python and FastAPI basics. In-memory storage only. No database yet.**
+**Transactions & concurrency — the credit ledger.** Done so far: FastAPI with a repository layer; Postgres (raw SQL with psycopg, then SQLAlchemy 2.0 sync ORM with session-per-request); Alembic migrations (tests build their schema with `alembic upgrade head`); N+1 fixed with `selectinload` and `lazy="raise"`; a composite index with recorded query plans. Not yet: isolation levels, row locks, auth, Redis, queues. Full log in `docs/progress.md`.
  
 Do not suggest concepts from later stages unless asked. If the current stage is week 3, do not reach for Redis, Celery or async workers to solve a problem — solve it with what exists, or say explicitly that this is a problem a later stage addresses.
  
@@ -117,7 +117,7 @@ Gate 3 is not optional. "I fixed the N+1" is worthless in an interview. "220 que
 
 ## Project state
 
-Corpusly is a greenfield project — intended as "a multi-tenant document intelligence platform" (per `pyproject.toml`), but currently only the `uv init --package` scaffold exists: `src/corpusly/__init__.py` holds a stub `main()`, there are no dependencies, no tests, and an empty `README.md`. Treat architectural decisions as open rather than inferring them from the code.
+FastAPI app in `src/corpusly/`: `routes/` → `dependencies.py` (composition root, session per request) → `repositories/` (all DB access, tenant scoping) → `models/` (SQLAlchemy ORM). `schemas/` holds the Pydantic API models; ORM objects never leave a repository. Schema changes go through Alembic (`alembic/versions/`). Databases: `corpusly` (dev), `corpusly_test` (rebuilt every test run). `scripts/` has the seed and measurement scripts. Decisions for later stages are still open; don't infer them from the code.
 
 ## Tooling
 
@@ -139,7 +139,7 @@ The console script `corpusly` is wired to `corpusly:main`, so `main` must stay e
 
 ## Testing
 
-No test framework is configured yet. When adding one, prefer `uv add --dev pytest` and a top-level `tests/` directory; the commands then are:
+pytest against a real Postgres database, `corpusly_test`. `tests/conftest.py` sets `DATABASE_URL` before the app is imported, refuses to run against any other database, rebuilds the schema with `alembic upgrade head` once per run, and truncates tables before each test. Run from the repo root:
 
 ```sh
 uv run pytest                          # full suite

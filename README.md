@@ -61,8 +61,8 @@ Built in the open, one capability at a time.
  
 **Foundation**
 - [ ] REST API with validation, dependency injection and a consistent error envelope
-- [ ] PostgreSQL schema with migrations
-- [ ] Query performance: N+1 eliminated, composite indexes with recorded query plans
+- [x] PostgreSQL schema with migrations
+- [x] Query performance: N+1 eliminated, composite indexes with recorded query plans
 - [ ] Credit ledger with concurrency safety under load
 - [ ] Auth, RBAC and tenant isolation with a test suite proving it
 **Operations**
