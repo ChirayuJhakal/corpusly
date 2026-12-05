@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from corpusly.database import SessionMaker
 from corpusly.repositories.documents import DocumentRepository
+from corpusly.repositories.ledger import LedgerRepository
 from corpusly.repositories.workspaces import WorkspaceRepository
 
 
@@ -24,5 +25,9 @@ def get_workspace_repository(session: DbSession) -> WorkspaceRepository:
 def get_document_repository(session: DbSession) -> DocumentRepository:
     return DocumentRepository(session)
 
+def get_ledger_entry_repository(session: DbSession) -> LedgerRepository:
+    return LedgerRepository(session)
+
 WorkspaceRepo = Annotated[WorkspaceRepository, Depends(get_workspace_repository)]
 DocumentRepo = Annotated[DocumentRepository, Depends(get_document_repository)]
+LedgerRepo = Annotated[LedgerRepository, Depends(get_ledger_entry_repository)]

@@ -30,9 +30,9 @@ def test_database():
 def clean_tables(test_database):
     # Before each test, not after: a crashed test can't leak rows into the next one,
     # and a failing test leaves its rows behind to inspect in psql.
-    # Both tables in one statement: the FK won't let workspaces be truncated alone.
+    # All tables in one statement: the FKs to workspaces won't let it be truncated alone.
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE documents, workspaces;"))
+        conn.execute(text("TRUNCATE ledger_entries, documents, workspaces;"))
 
 
 @pytest.fixture(scope='session')
