@@ -34,7 +34,7 @@ class LedgerRepository:
         return _to_ledger_entry(new_entry)
 
     def debit(self, workspace_id: uuid.UUID, amount: int) -> LedgerEntrySchema:
-        current_balance = self.get_balance(workspace_id) # RACE Condition
+        current_balance = self.get_balance(workspace_id)
         if current_balance < amount:
             raise InsufficientFunds(workspace_id, current_balance, amount)
         new_entry = LedgerEntries(amount=-amount, entry_type=EntryTypeEnum.debit, workspace_id=workspace_id)

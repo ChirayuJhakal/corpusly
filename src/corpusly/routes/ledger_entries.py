@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from corpusly.dependencies import LedgerRepo, WorkspaceRepo
-from corpusly.errors import InsufficientFunds
+from corpusly.errors import DebitContention, InsufficientFunds, WorkspaceNotFound
 from corpusly.schemas.ledger_entries import (
     CreditDataRequest,
     CreditEntryResponse,
@@ -11,6 +11,7 @@ from corpusly.schemas.ledger_entries import (
     DebitEntryResponse,
     LedgerBalanceResponse,
 )
+from corpusly.services.ledger import debit_serializable
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["ledger"])
 
@@ -31,13 +32,17 @@ def credit_into_ledger(workspace_id: UUID, credit_data: CreditDataRequest, ledge
     return CreditEntryResponse(credit_entry=credit_entry)
 
 @router.post('/debits')
-def debit_into_ledger(workspace_id: UUID, debit_data: DebitDataRequest, ledger: LedgerRepo, workspace: WorkspaceRepo) -> DebitEntryResponse:
-    if workspace.get(workspace_id) is None:
-        raise HTTPException(status_code=404, detail='Workspace doesnt exists')
+def debit_into_ledger(workspace_id: UUID, debit_data: DebitDataRequest) -> DebitEntryResponse:
     if debit_data.amount <= 0:
         raise HTTPException(status_code=422, detail='Invalid debit amount')
     try:
-        debit_entry = ledger.debit(workspace_id, debit_data.amount)
+        debit_entry = debit_serializable(workspace_id, debit_data.amount)
         return DebitEntryResponse(debit_entry=debit_entry)
+    except WorkspaceNotFound:
+        raise HTTPException(status_code=404, detail='Workspace doesnt exists') from None
     except InsufficientFunds as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DebitContention as exc:
+        raise HTTPException(
+            status_code=503, detail=str(exc), headers={"Retry-After": "1"}
+        ) from exc
