@@ -4,6 +4,17 @@ from uuid import UUID
 class WorkspaceNameTaken(Exception):
     """A workspace with this name already exists (UNIQUE on workspace_name)."""
 
+class IdempotencyKeyReused(Exception):
+    """An idempotency key was sent again with a different amount than its first use."""
+
+    def __init__(self, key: str, original_amount: int, requested: int) -> None:
+        super().__init__(
+            f"idempotency key {key!r} was used for a debit of {original_amount}; "
+            f"this request asks for {requested}"
+        )
+        self.key = key
+        self.original_amount = original_amount
+        self.requested = requested
 
 class InsufficientFunds(Exception):
     """The workspace's balance is lower than the debit requested."""

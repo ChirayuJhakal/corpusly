@@ -10,6 +10,8 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -33,10 +35,13 @@ class LedgerEntries(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('workspaces.workspace_id', ondelete='RESTRICT'))
     workspace: Mapped["Workspaces"] = relationship(back_populates='ledger_entries', lazy='raise')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (
         Index("ix_ledger_entries_workspace_id", "workspace_id"),
         CheckConstraint(
             "(entry_type = 'grant' AND amount > 0) OR (entry_type = 'debit' AND amount < 0)",
             name="ck_ledger_entries_amount_sign",
         ),
+        CheckConstraint("entry_type = 'grant' OR idempotency_key IS NOT NULL", name='ck_ledger_entries_debit_has_idempotency_key'),
+        UniqueConstraint('idempotency_key', 'workspace_id', name='uq_ledger_entries_workspace_id_idempotency_key')
     )

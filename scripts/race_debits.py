@@ -3,18 +3,24 @@
     uv run uvicorn corpusly.main:app                     # natural timing, in another terminal
     uv run python scripts/serve_widened.py --sleep-ms 200   # or: widened window
     uv run python scripts/race_debits.py                  # 10 runs x 50 debits of 10 against 100
+    uv run python scripts/race_debits.py --same-key       # 50 retries of ONE debit
 
 Each run: create a fresh workspace (race-debit-<hex>), grant --grant credits,
 release --concurrency threads at once (a Barrier), each sending one debit of
 --amount, then read GET /balance.
 
-Correct behaviour: exactly grant // amount debits succeed and the balance ends
-at grant % amount, never below 0.
+Each debit sends its own Idempotency-Key. Correct behaviour: exactly
+grant // amount debits succeed and the balance ends at grant % amount, never
+below 0.
 
-Every run also checks balance == grant - amount * successes. scope="function"
-on get_session commits before the response is sent, so a 200 means a committed
-row and a 409 means none. If that check fails, the measurement itself is broken
-(a 200 without a row, or a committed row the client never saw a 200 for).
+--same-key: every thread sends the same Idempotency-Key, as a client retrying
+one debit would. Correct behaviour: all 200, all with one entry_id, one debit.
+
+Every run also checks balance == grant - amount * (distinct entry_ids in 200s).
+scope="function" on get_session commits before the response is sent, so a 200
+means a committed row and a 409 means none. If that check fails, the
+measurement itself is broken (a 200 without a row, or a committed row the
+client never saw a 200 for).
 
 Leaves its workspaces in the dev DB. ledger_entries is ON DELETE RESTRICT, so to
 clean up delete the entries first:
@@ -34,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 
-def one_run(client: httpx.Client, concurrency: int, grant: int, amount: int):
+def one_run(client: httpx.Client, concurrency: int, grant: int, amount: int, same_key: bool):
     response = client.post(
         "/workspaces/", json={"workspace_name": f"race-debit-{uuid.uuid4().hex[:8]}"}
     )
@@ -45,28 +51,36 @@ def one_run(client: httpx.Client, concurrency: int, grant: int, amount: int):
     # All threads wait here and are released together, so the debits really overlap
     # instead of trickling in as threads start.
     barrier = threading.Barrier(concurrency)
+    shared_key = f"race-{uuid.uuid4().hex}"
 
-    def debit(_: int) -> tuple[int | str, float]:
+    def debit(_: int) -> tuple[int | str, float, str | None]:
+        key = shared_key if same_key else str(uuid.uuid4())
         barrier.wait()
         start = time.perf_counter()
+        entry_id = None
         try:
             response = client.post(
-                f"/workspaces/{workspace_id}/debits", json={"amount": amount}
+                f"/workspaces/{workspace_id}/debits",
+                json={"amount": amount},
+                headers={"Idempotency-Key": key},
             )
             outcome = response.status_code
+            if outcome == 200:
+                entry_id = response.json()["debit_entry"]["entry_id"]
         except httpx.HTTPError as exc:
             outcome = type(exc).__name__
-        return outcome, (time.perf_counter() - start) * 1000
+        return outcome, (time.perf_counter() - start) * 1000, entry_id
 
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         results = list(pool.map(debit, range(concurrency)))
-    statuses = Counter(outcome for outcome, _ in results)
-    latencies_ms = [ms for _, ms in results]
+    statuses = Counter(outcome for outcome, _, _ in results)
+    latencies_ms = [ms for _, ms, _ in results]
+    entries = {entry_id for _, _, entry_id in results if entry_id is not None}
 
     balance = client.get(f"/workspaces/{workspace_id}/balance").json()[
         "workspace_credit_balance"
     ]
-    return statuses, balance, latencies_ms
+    return statuses, balance, latencies_ms, len(entries)
 
 
 def main() -> None:
@@ -76,16 +90,29 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=50)
     parser.add_argument("--grant", type=int, default=100)
     parser.add_argument("--amount", type=int, default=10)
+    parser.add_argument(
+        "--same-key", action="store_true", help="every debit in a run sends the same key"
+    )
     args = parser.parse_args()
 
-    correct = args.grant // args.amount
-    print(
-        f"{args.runs} runs x {args.concurrency} concurrent debits of {args.amount} "
-        f"against {args.grant}; correct = {correct} successes, balance {args.grant % args.amount}\n"
-    )
-    print(f"{'run':>3}  {'200':>4}  {'409':>4}  {'other':>6}  {'balance':>8}  check")
+    if args.same_key:
+        correct_entries = 1
+        print(
+            f"{args.runs} runs x {args.concurrency} concurrent retries of ONE debit of "
+            f"{args.amount} against {args.grant}; correct = all 200, 1 entry, "
+            f"balance {args.grant - args.amount}\n"
+        )
+    else:
+        correct_entries = args.grant // args.amount
+        print(
+            f"{args.runs} runs x {args.concurrency} concurrent debits of {args.amount} "
+            f"against {args.grant}; correct = {correct_entries} successes, "
+            f"balance {args.grant % args.amount}\n"
+        )
+    print(f"{'run':>3}  {'200':>4}  {'409':>4}  {'other':>6}  {'entries':>7}  {'balance':>8}  check")
 
-    successes_per_run, negative_runs, broken_runs, other_total = [], 0, 0, Counter()
+    successes_per_run, entries_per_run = [], []
+    negative_runs, broken_runs, other_total = 0, 0, Counter()
     all_latencies_ms: list[float] = []
     started = time.perf_counter()
     # One client shared by all threads (httpx.Client is thread-safe); enough
@@ -94,29 +121,34 @@ def main() -> None:
     limits = httpx.Limits(max_connections=args.concurrency + 5)
     with httpx.Client(base_url=args.base_url, limits=limits, timeout=60) as client:
         for run in range(1, args.runs + 1):
-            statuses, balance, latencies_ms = one_run(
-                client, args.concurrency, args.grant, args.amount
+            statuses, balance, latencies_ms, entries = one_run(
+                client, args.concurrency, args.grant, args.amount, args.same_key
             )
             all_latencies_ms.extend(latencies_ms)
             successes = statuses.pop(200, 0)
             refused = statuses.pop(409, 0)
             other_total.update(statuses)
 
-            consistent = balance == args.grant - args.amount * successes
+            consistent = balance == args.grant - args.amount * entries
             broken_runs += not consistent
             negative_runs += balance < 0
             successes_per_run.append(successes)
+            entries_per_run.append(entries)
 
             other = sum(statuses.values())
             check = "ok" if consistent else "MISMATCH"
-            print(f"{run:>3}  {successes:>4}  {refused:>4}  {other:>6}  {balance:>8}  {check}")
+            print(
+                f"{run:>3}  {successes:>4}  {refused:>4}  {other:>6}  {entries:>7}  "
+                f"{balance:>8}  {check}"
+            )
 
+    print(f"\n200s: min {min(successes_per_run)}, max {max(successes_per_run)}")
     print(
-        f"\nsuccesses: min {min(successes_per_run)}, max {max(successes_per_run)} "
-        f"(correct: {correct})"
+        f"entries written: min {min(entries_per_run)}, max {max(entries_per_run)} "
+        f"(correct: {correct_entries})"
     )
     print(f"runs that went negative: {negative_runs}/{args.runs}")
-    print(f"runs where balance != grant - amount * successes: {broken_runs}/{args.runs}")
+    print(f"runs where balance != grant - amount * entries: {broken_runs}/{args.runs}")
     if other_total:
         print(f"other outcomes: {dict(other_total)}")
     # Latency of every debit request (200 and 409 alike), measured by the client:
