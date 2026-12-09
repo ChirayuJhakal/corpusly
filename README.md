@@ -63,7 +63,7 @@ Built in the open, one capability at a time.
 - [ ] REST API with validation, dependency injection and a consistent error envelope
 - [x] PostgreSQL schema with migrations
 - [x] Query performance: N+1 eliminated, composite indexes with recorded query plans
-- [ ] Credit ledger with concurrency safety under load
+- [x] Credit ledger with concurrency safety under load
 - [ ] Auth, RBAC and tenant isolation with a test suite proving it
 **Operations**
 - [ ] Redis caching with invalidation across all write paths
@@ -87,7 +87,7 @@ Failures in this system are documented rather than hidden. Each of the following
  
 - Blocking the event loop inside an async endpoint
 - N+1 on the document list endpoint
-- Lost updates driving a credit balance negative
+- Concurrent debits driving a credit balance negative
 - Stale reads after a write with no cache invalidation
 - Duplicate chunks after a worker crash mid-ingestion
 - The first real bottleneck under sustained load
