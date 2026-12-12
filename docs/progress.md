@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–3 done (tables, passwords, signup/login). Next: step 4, JWT by hand.
+Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–5 done (tables, passwords, signup/login, JWT, current user). Next: step 6, membership/role dependency.
 
 ## Done
 
@@ -166,9 +166,16 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
     - before: unknown email 2.4 ms, wrong password 42.8 ms (median). The unknown-email branch skipped Argon2, so timing revealed which emails have accounts.
     - after (verify against a `DUMMY_HASH` when the user is missing): 35.3–43.7 ms vs 35.0–35.6 ms over 3 runs.
   - Tests: 38 pass. Mutation-checked: no lowercasing, a 404 for an unknown email, an untyped response leaking the hash, and the early return for an unknown email are all caught.
+- **Step 4, JWT by hand** (`security/tokens.py`, no library, deliberately). HS256 over `header_b64.payload_b64`; secret in `.env` as `JWT_SECRET`, 15-minute TTL. `decode` order: 3 parts → `alg == "HS256"` (server decides; blocks `alg: none`) → `hmac.compare_digest` on the signature (no byte-by-byte timing) → only then parse the payload and check `exp`. Signs the received bytes, never re-serialised JSON. Raises `InvalidToken`; only decoding errors are converted, real bugs still crash.
+  - Tests: 13 (round trip, edited payload, `alg: none`, other secret, expiry boundary, 7 garbage inputs). Mutation-checked: no `alg` check, no `exp` check, `exp` off by one, signing payload only, TTL in days. `==` vs `compare_digest` is not testable by pytest.
+  - Later: swap internals for PyJWT behind the same functions; the tests should pass unchanged.
+- **Step 5, login returns a token; `get_current_user`.** Login returns `{access_token, token_type: "bearer"}`. `CurrentUser` dependency: Bearer header → decode → `sub` must be a UUID string → user must still exist. Every failure is the same 401 with `WWW-Authenticate: Bearer`. `GET /auth/me` returns the public user.
+  - Found while checking: an untyped `/me` returned `hashed_password` to the client; unhandled `InvalidToken` and `payload.sub` gave 500s; a malformed `sub` reached Postgres (`DataError`, 500).
+  - A valid signature doesn't mean the account still exists: a deleted user's token is refused by the DB lookup, not by the signature.
+  - Tests: 59 pass. Mutation-checked: untyped `/me`, no deleted-user check, malformed `sub` uncaught.
 
-## Next: stage 6, step 4
-JWT by hand (`hmac`, base64url, `compare_digest`, `exp`, `alg` check), then login issues the token, `get_current_user`, membership/role dependency, wiring every route, the isolation suite.
+## Next: stage 6, step 6
+Membership/role dependency (non-member → 404, role too low → 403), then wiring every route (creator becomes owner, `GET /workspaces/` scoped, owner-only credits), the isolation suite, gate 3 breaks, write-up.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -177,8 +184,8 @@ JWT by hand (`hmac`, base64url, `compare_digest`, `exp`, `alg` check), then logi
   - Unanswered question: why lookup-before-lock gave only 0–5 × 500 per run, not ~39.
   - The threadpool/pool deadlock at ≥ 50 concurrent requests is unfixed; deferred to the load-testing stage.
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
-- **Stage 6 gaps:** signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
-- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` users from the login timing runs.
+- **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
+- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.
 - Timezone: the session timezone is `Asia/Kolkata`, so API timestamps show `+05:30`. Option: `ALTER ROLE corpusly SET timezone = 'UTC'`. Undecided.

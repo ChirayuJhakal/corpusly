@@ -37,4 +37,5 @@ class SignUpResponse(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    user: UserSchema
+    token_type: str
+    access_token: str

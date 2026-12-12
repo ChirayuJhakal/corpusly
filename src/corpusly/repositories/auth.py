@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from psycopg import errors
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -41,4 +43,8 @@ class AuthRepository:
 
     def fetch_user_from_email(self, email: str) -> UserRecord | None:
         user = self.session.scalar(select(Users).where(Users.email == _normalise_email(email)))
+        return _to_user(user) if user is not None else None
+
+    def fetch_user_from_userid(self, user_id: UUID) -> UserRecord | None:
+        user = self.session.scalar(select(Users).where(Users.user_id == user_id))
         return _to_user(user) if user is not None else None

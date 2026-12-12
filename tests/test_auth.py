@@ -1,8 +1,12 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from corpusly.database import engine
+from corpusly.security.tokens import create_access_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -60,8 +64,9 @@ def test_login_with_the_right_password(client: TestClient):
     _signup(client)
     response = _login(client, email="Alice@Example.com")  # case doesn't matter
     assert response.status_code == 200
-    assert response.json()["user"]["email"] == "alice@example.com"
-    assert "hashed_password" not in response.json()["user"]
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["access_token"].count(".") == 2
 
 
 def test_wrong_password_and_unknown_email_look_the_same(client: TestClient):
@@ -94,3 +99,63 @@ def test_unknown_email_still_runs_argon2(client: TestClient, monkeypatch: pytest
     response = _login(client, email="nobody@example.com")
     assert response.status_code == 401
     assert calls == [auth_routes.DUMMY_HASH]
+
+
+# --- GET /auth/me: the token proves who you are ---------------------------------
+
+
+def _token(client: TestClient) -> str:
+    _signup(client)
+    return _login(client).json()["access_token"]
+
+
+def _me(client: TestClient, token: str | None):
+    headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+    return client.get("/auth/me", headers=headers)
+
+
+def test_me_returns_the_logged_in_user_without_the_hash(client: TestClient):
+    response = _me(client, _token(client))
+    assert response.status_code == 200
+    assert response.json()["email"] == "alice@example.com"
+    assert "hashed_password" not in response.json()
+    assert "$argon2" not in response.text
+
+
+def _forged_sub(sub) -> str:
+    # A token we really signed, with a payload no login would produce.
+    from corpusly.security import tokens
+
+    signing_input = (
+        f"{tokens._encode_json({'alg': 'HS256', 'typ': 'JWT'})}."
+        f"{tokens._encode_json({'sub': sub, 'exp': 4102444800})}"
+    )
+    return f"{signing_input}.{tokens._sign(signing_input)}"
+
+
+@pytest.mark.parametrize(
+    "make_token",
+    [
+        pytest.param(lambda: None, id="no-header"),
+        pytest.param(lambda: "abc", id="garbage"),
+        pytest.param(
+            lambda: create_access_token(uuid.uuid4(), now=datetime.now(UTC) - timedelta(days=1)),
+            id="expired",
+        ),
+        pytest.param(lambda: create_access_token(uuid.uuid4()), id="user-does-not-exist"),
+        pytest.param(lambda: _forged_sub("not-a-uuid"), id="sub-not-a-uuid"),
+        pytest.param(lambda: _forged_sub(123), id="sub-not-a-string"),
+    ],
+)
+def test_me_rejects_bad_tokens_with_401(client: TestClient, make_token):
+    response = _me(client, make_token())
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_token_of_a_deleted_user_stops_working(client: TestClient):
+    token = _token(client)
+    assert _me(client, token).status_code == 200
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM users"))
+    assert _me(client, token).status_code == 401

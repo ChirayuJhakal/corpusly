@@ -35,3 +35,10 @@ class InsufficientFunds(Exception):
         self.workspace_id = workspace_id
         self.balance = balance
         self.requested = requested
+
+
+class InvalidToken(Exception):
+    """An access token is malformed, wrongly signed, uses another algorithm, or has expired.
+
+    The message says which, for logs. The API must answer every case with the same 401.
+    """
