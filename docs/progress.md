@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-09. **Stage 5 (transactions & concurrency, credit ledger) complete.** Next stage: auth & multi-tenancy.
+Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–3 done (tables, passwords, signup/login). Next: step 4, JWT by hand.
 
 ## Done
 
@@ -154,8 +154,21 @@ Full write-up with every number: `docs/notes/credit-ledger-concurrency.md`.
   - Tests: 19 pass. Mutation-checked: the sign bug and the dropped workspace filter are both caught.
 - **Step 10, write-up, done.** Note, this log, README checkbox, `CLAUDE.md` stage.
 
-## Next: auth & multi-tenancy
+### Stage 6: Auth & multi-tenancy (2026-12-09 →, in progress)
 JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every route behind auth, tenant isolation proven by tests. Closes the "anyone can grant credits" gap and the `GET /workspaces/` list that shows every tenant.
+- **Step 1, tables (`c089dd7`).** `users` (uuid PK, unique email) and `members` as the user↔workspace many-to-many with a role; composite PK `(user_id, workspace_id)`, no extra index (decided).
+- **Step 2, passwords (`9a6c60f`).** Argon2id via `argon2-cffi` (memory-hard; ~38 ms per hash at the defaults), random salt per hash embedded in the string. A corrupt stored hash returns False and logs an error without the password or hash. Fixed: Alembic's `fileConfig` was disabling app loggers.
+- **Step 3, signup / login.**
+  - Email normalised (strip + lowercase) in the repository, backed by `CHECK (email = lower(email))` (migration `6cff223f8089`, written by hand: autogenerate missed it again).
+  - Signup: password 8–128 chars; duplicate email in any case → 409 (`EmailTaken` from the `UniqueViolation`). Responses are typed as the public `UserSchema`; the hash never leaves the server.
+  - Login: unknown email and wrong password give the same 401 and message.
+  - **Gate 3, timing leak**, 30 logins each, local server:
+    - before: unknown email 2.4 ms, wrong password 42.8 ms (median). The unknown-email branch skipped Argon2, so timing revealed which emails have accounts.
+    - after (verify against a `DUMMY_HASH` when the user is missing): 35.3–43.7 ms vs 35.0–35.6 ms over 3 runs.
+  - Tests: 38 pass. Mutation-checked: no lowercasing, a 404 for an unknown email, an untyped response leaking the hash, and the early return for an unknown email are all caught.
+
+## Next: stage 6, step 4
+JWT by hand (`hmac`, base64url, `compare_digest`, `exp`, `alg` check), then login issues the token, `get_current_user`, membership/role dependency, wiring every route, the isolation suite.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -164,7 +177,8 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
   - Unanswered question: why lookup-before-lock gave only 0–5 × 500 per run, not ~39.
   - The threadpool/pool deadlock at ≥ 50 concurrent requests is unfixed; deferred to the load-testing stage.
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
-- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring).
+- **Stage 6 gaps:** signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
+- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` users from the login timing runs.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.
 - Timezone: the session timezone is `Asia/Kolkata`, so API timestamps show `+05:30`. Option: `ALTER ROLE corpusly SET timezone = 'UTC'`. Undecided.

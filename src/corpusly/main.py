@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 
 from corpusly.database import engine
-from corpusly.routes import documents, ledger_entries, workspace
+from corpusly.routes import auth, documents, ledger_entries, workspace
 
 
 @asynccontextmanager
@@ -19,6 +19,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(workspace.router)
 app.include_router(documents.router)
 app.include_router(ledger_entries.router)
+app.include_router(auth.router)
 
 @app.middleware("http")
 async def add_request_id_header(request: Request, call_next):

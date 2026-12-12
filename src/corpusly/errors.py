@@ -4,6 +4,15 @@ from uuid import UUID
 class WorkspaceNameTaken(Exception):
     """A workspace with this name already exists (UNIQUE on workspace_name)."""
 
+
+class EmailTaken(Exception):
+    """A user with this email already exists (UNIQUE on users.email)."""
+
+    def __init__(self, email: str) -> None:
+        super().__init__(f"an account with email {email!r} already exists")
+        self.email = email
+
+
 class IdempotencyKeyReused(Exception):
     """An idempotency key was sent again with a different amount than its first use."""
 
