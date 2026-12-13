@@ -40,3 +40,42 @@ def client():
 
     with TestClient(app) as c:
         yield c
+
+
+PASSWORD = "correct horse battery staple"
+
+
+@pytest.fixture
+def make_user(client):
+    """Sign up and log in a user; return their Authorization header."""
+
+    def _make(email: str) -> dict[str, str]:
+        response = client.post("/auth/signup", json={"email": email, "password": PASSWORD})
+        assert response.status_code == 200, response.text
+        response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    return _make
+
+
+def _client_as(headers: dict[str, str]):
+    # A client that sends this user's token on every request. A new one per test:
+    # setting headers on the shared session client would leak into other tests.
+    c = TestClient(app, headers=headers)
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def alice(make_user):
+    """A logged-in client. Owns every workspace it creates."""
+    yield from _client_as(make_user("alice@example.com"))
+
+
+@pytest.fixture
+def bob(make_user):
+    """A second logged-in client, for cross-tenant and role tests."""
+    yield from _client_as(make_user("bob@example.com"))

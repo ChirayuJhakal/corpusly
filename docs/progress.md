@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–5 done (tables, passwords, signup/login, JWT, current user). Next: step 6, membership/role dependency.
+Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–7 done (tables, passwords, signup/login, JWT, current user, roles, every route behind auth). Next: isolation breaks (gate 3), then the write-up.
 
 ## Done
 
@@ -173,9 +173,16 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
   - Found while checking: an untyped `/me` returned `hashed_password` to the client; unhandled `InvalidToken` and `payload.sub` gave 500s; a malformed `sub` reached Postgres (`DataError`, 500).
   - A valid signature doesn't mean the account still exists: a deleted user's token is refused by the DB lookup, not by the signature.
   - Tests: 59 pass. Mutation-checked: untyped `/me`, no deleted-user check, malformed `sub` uncaught.
+- **Step 6, membership/role dependency.** `MembersRepository.get_role(user_id, workspace_id)` (served by the composite PK). `require_role(minimum)` is a factory: FastAPI turns every plain parameter of a dependency into a request parameter, so a one-function `require_role(minimum, ...)` made `minimum` a query param (shown on a scratch app: a viewer passed `?minimum=viewer` and got into an owner-only route, 200). The closure fixes `minimum` at import. No `members` row → 404 `workspace not found` (same body as an unknown id, same single query); rank below minimum → 403. Aliases `WorkspaceViewer` / `WorkspaceEditor` / `WorkspaceOwner`.
+- **Step 7, every route behind auth.**
+  - `POST /workspaces/`: the creator becomes `owner` in the same transaction. Found while checking: the owner row was built before the flush, so `workspace_id` was NULL (`NotNullViolation`); the rollback also removed the workspace, which is the point of one transaction (an ownerless workspace would be unreachable).
+  - `GET /workspaces/`: joined through `members`, filtered by `user_id` (leading PK column, so indexed). Found while checking: putting `WorkspaceViewer` on it made `workspace_id` a required query param.
+  - Documents read = viewer, write = editor; balance = viewer; debits = editor; credits = owner. Route-level `workspace.get` checks removed: the membership 404 covers a missing workspace.
+  - Tests: `alice` / `bob` logged-in client fixtures; route × role matrix (8 routes × outsider/viewer/editor/owner). 110 pass. Mutation-checked: credits open to editor, debits open to viewer, add-document open to viewer, unfiltered list, creator not owner.
+  - Suite time went from ~4 s to ~16 s: every test now runs Argon2 for signup and login.
 
-## Next: stage 6, step 6
-Membership/role dependency (non-member → 404, role too low → 403), then wiring every route (creator becomes owner, `GET /workspaces/` scoped, owner-only credits), the isolation suite, gate 3 breaks, write-up.
+## Next: stage 6, steps 9–11
+Gate 3 isolation breaks (remove a tenant filter on purpose, record which test catches it), then the stage write-up in `docs/notes/`.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -184,8 +191,8 @@ Membership/role dependency (non-member → 404, role too low → 403), then wiri
   - Unanswered question: why lookup-before-lock gave only 0–5 × 500 per run, not ~39.
   - The threadpool/pool deadlock at ≥ 50 concurrent requests is unfixed; deferred to the load-testing stage.
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
-- **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
-- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users from manual auth checks.
+- **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
+- Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.
 - Timezone: the session timezone is `Asia/Kolkata`, so API timestamps show `+05:30`. Option: `ALTER ROLE corpusly SET timezone = 'UTC'`. Undecided.

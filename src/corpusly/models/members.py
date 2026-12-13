@@ -14,6 +14,13 @@ class MembersRoleEnum(str, enum.Enum):
     viewer = 'viewer'
 
 
+ROLE_RANKS = {
+    MembersRoleEnum.viewer: 1,
+    MembersRoleEnum.editor: 2,
+    MembersRoleEnum.owner: 3,
+}
+
+
 class Members(Base):
     __tablename__ = 'members'
 

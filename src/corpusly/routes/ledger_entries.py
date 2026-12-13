@@ -3,7 +3,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
 
-from corpusly.dependencies import LedgerRepo, WorkspaceRepo
+from corpusly.dependencies import (
+    LedgerRepo,
+    WorkspaceEditor,
+    WorkspaceOwner,
+    WorkspaceViewer,
+)
 from corpusly.errors import IdempotencyKeyReused, InsufficientFunds
 from corpusly.schemas.ledger_entries import (
     CreditDataRequest,
@@ -15,26 +20,23 @@ from corpusly.schemas.ledger_entries import (
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["ledger"])
 
+# The role dependency runs first and 404s a workspace that doesn't exist or isn't
+# the caller's (no members row either way), so routes don't look the workspace up.
+
 @router.get('/balance')
-def get_workspace_credit_balance(workspace_id: UUID, ledger: LedgerRepo, workspace: WorkspaceRepo) -> LedgerBalanceResponse:
-    if workspace.get(workspace_id) is None:
-        raise HTTPException(status_code=404, detail='Workspace doesnt exists')
+def get_workspace_credit_balance(workspace_id: UUID, membership: WorkspaceViewer, ledger: LedgerRepo) -> LedgerBalanceResponse:
     workspace_credit_balance = ledger.get_balance(workspace_id)
     return LedgerBalanceResponse(workspace_credit_balance=workspace_credit_balance)
 
 @router.post('/credits')
-def credit_into_ledger(workspace_id: UUID, credit_data: CreditDataRequest, ledger: LedgerRepo, workspace: WorkspaceRepo) -> CreditEntryResponse:
-    if workspace.get(workspace_id) is None:
-        raise HTTPException(status_code=404, detail='Workspace doesnt exists')
+def credit_into_ledger(workspace_id: UUID, membership: WorkspaceOwner, credit_data: CreditDataRequest, ledger: LedgerRepo) -> CreditEntryResponse:
     if credit_data.amount <= 0:
         raise  HTTPException(status_code=422, detail='Invalid credit amount')
     credit_entry = ledger.grant(workspace_id, credit_data.amount)
     return CreditEntryResponse(credit_entry=credit_entry)
 
 @router.post('/debits')
-def debit_into_ledger(workspace_id: UUID, debit_data: DebitDataRequest, idempotency_key: Annotated[str, Header(min_length=1, max_length=255)], ledger: LedgerRepo, workspace: WorkspaceRepo) -> DebitEntryResponse:
-    if workspace.get(workspace_id) is None:
-        raise HTTPException(status_code=404, detail='Workspace doesnt exists')
+def debit_into_ledger(workspace_id: UUID, membership: WorkspaceEditor, debit_data: DebitDataRequest, idempotency_key: Annotated[str, Header(min_length=1, max_length=255)], ledger: LedgerRepo) -> DebitEntryResponse:
     if debit_data.amount <= 0:
         raise HTTPException(status_code=422, detail='Invalid debit amount')
     try:

@@ -1,4 +1,5 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
@@ -8,9 +9,11 @@ from sqlalchemy.orm import Session
 
 from corpusly.database import SessionMaker
 from corpusly.errors import InvalidToken
+from corpusly.models.members import ROLE_RANKS, MembersRoleEnum
 from corpusly.repositories.auth import AuthRepository
 from corpusly.repositories.documents import DocumentRepository
 from corpusly.repositories.ledger import LedgerRepository
+from corpusly.repositories.members import MembersRepository
 from corpusly.repositories.workspaces import WorkspaceRepository
 from corpusly.schemas.auth import UserRecord
 from corpusly.security.tokens import decode_access_token
@@ -38,10 +41,14 @@ def get_ledger_entry_repository(session: DbSession) -> LedgerRepository:
 def get_auth_repository(session: DbSession) -> AuthRepository:
     return AuthRepository(session)
 
+def get_members_repository(session: DbSession) -> MembersRepository:
+    return MembersRepository(session)
+
 WorkspaceRepo = Annotated[WorkspaceRepository, Depends(get_workspace_repository)]
 DocumentRepo = Annotated[DocumentRepository, Depends(get_document_repository)]
 LedgerRepo = Annotated[LedgerRepository, Depends(get_ledger_entry_repository)]
 AuthRepo = Annotated[AuthRepository, Depends(get_auth_repository)]
+MembersRepo = Annotated[MembersRepository, Depends(get_members_repository)]
 
 
 def _credentials_error() -> HTTPException:
@@ -66,3 +73,40 @@ def get_current_user(token: Annotated[str, Depends(oauth2_scheme)], auth: AuthRe
 
 
 CurrentUser = Annotated[UserRecord, Depends(get_current_user)]
+
+
+@dataclass(frozen=True)
+class Membership:
+    """Who is calling, in which workspace, with which role. Routes get this instead of
+    re-checking anything themselves."""
+
+    user: UserRecord
+    workspace_id: UUID
+    role: MembersRoleEnum
+
+
+def require_role(minimum: MembersRoleEnum) -> Callable[..., Membership]:
+    """Build a dependency that admits members of the path's workspace with at least
+    `minimum` role.
+
+    One factory instead of one function per role: the check is written once, and a
+    route states its requirement where it's declared. FastAPI calls the inner
+    function; `minimum` is fixed when the route module is imported.
+    """
+
+    def check_membership(
+        workspace_id: UUID, user: CurrentUser, members: MembersRepo
+    ) -> Membership:
+        role = members.get_role(UUID(user.user_id), workspace_id)
+        if role is None:
+            raise HTTPException(status_code=404, detail="workspace not found")
+        if ROLE_RANKS[role] < ROLE_RANKS[minimum]:
+            raise HTTPException(status_code=403, detail=f"requires the {minimum.value} role")
+        return Membership(user=user, workspace_id=workspace_id, role=role)
+
+    return check_membership
+
+
+WorkspaceViewer = Annotated[Membership, Depends(require_role(MembersRoleEnum.viewer))]
+WorkspaceEditor = Annotated[Membership, Depends(require_role(MembersRoleEnum.editor))]
+WorkspaceOwner = Annotated[Membership, Depends(require_role(MembersRoleEnum.owner))]

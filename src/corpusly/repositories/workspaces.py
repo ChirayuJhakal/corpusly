@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from corpusly.errors import WorkspaceNameTaken
-from corpusly.models import Workspaces
+from corpusly.models import Members, MembersRoleEnum, Workspaces
 from corpusly.repositories.documents import _to_document
 from corpusly.schemas.workspace import Workspace, WorkspaceWithDocuments
 
@@ -29,7 +29,7 @@ class WorkspaceRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def create(self, workspace_name: str) -> Workspace:
+    def create(self, workspace_name: str, owner_id: UUID) -> Workspace:
         new_workspace = Workspaces(workspace_name=workspace_name)
         self.session.add(new_workspace)
         try:
@@ -43,6 +43,14 @@ class WorkspaceRepository:
             if isinstance(exc.orig, errors.UniqueViolation):
                 raise WorkspaceNameTaken(workspace_name) from exc
             raise
+        self.session.add(
+            Members(
+                user_id=owner_id,
+                workspace_id=new_workspace.workspace_id,
+                member_role=MembersRoleEnum.owner,
+            )
+        )
+        self.session.flush()
         return _to_workspace(new_workspace)
 
     def get(self, workspace_id: UUID) -> Workspace | None:
@@ -51,12 +59,15 @@ class WorkspaceRepository:
         return _to_workspace(workspace) if workspace is not None else None
 
     def get_workspaces_with_documents(
-        self, limit: int, offset: int
+        self, user_id: UUID, limit: int, offset: int
     ) -> list[WorkspaceWithDocuments]:
         # workspace_id breaks ties: rows created in one transaction share created_at
         # (now() is the transaction start), so it alone isn't a total order.
         stmt = (
-            select(Workspaces).options(selectinload(Workspaces.documents))
+            select(Workspaces)
+            .join(Members)
+            .where(Members.user_id == user_id)
+            .options(selectinload(Workspaces.documents))
             .order_by(Workspaces.created_at, Workspaces.workspace_id)
             .limit(limit)
             .offset(offset)
