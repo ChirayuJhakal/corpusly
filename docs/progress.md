@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–7 done (tables, passwords, signup/login, JWT, current user, roles, every route behind auth). Next: isolation breaks (gate 3), then the write-up.
+Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–10 done (tables, passwords, signup/login, JWT, current user, roles, every route behind auth, isolation tests and breaks). Next: the stage write-up.
 
 ## Done
 
@@ -180,9 +180,20 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
   - Documents read = viewer, write = editor; balance = viewer; debits = editor; credits = owner. Route-level `workspace.get` checks removed: the membership 404 covers a missing workspace.
   - Tests: `alice` / `bob` logged-in client fixtures; route × role matrix (8 routes × outsider/viewer/editor/owner). 110 pass. Mutation-checked: credits open to editor, debits open to viewer, add-document open to viewer, unfiltered list, creator not owner.
   - Suite time went from ~4 s to ~16 s: every test now runs Argon2 for signup and login.
+- **Steps 9–10, isolation suite and gate 3 breaks.** Two layers guard a document, and each stops a different request. Alice attacking Bob's document `bob-secret`:
 
-## Next: stage 6, steps 9–11
-Gate 3 isolation breaks (remove a tenant filter on purpose, record which test catches it), then the stage write-up in `docs/notes/`.
+  | Code | Alice's ws + Bob's doc | Bob's ws + Bob's doc |
+  |---|---|---|
+  | both layers | 404 | 404 |
+  | no `workspace_id` filter in `DocumentRepository.get` | **200, `bob-secret`** | 404 |
+  | no membership check on `GET` document | 404 | **200, `bob-secret`** |
+
+  - Before `tests/test_isolation.py`, each break was caught by one test only, and two breaks (`update` filter, `PATCH` membership) by no cross-tenant test.
+  - `tests/test_isolation.py` (6 tests: read and rename via both URL shapes, list, a control). Each of 5 breaks (filter in `get` / `update` / `list_for_workspace`, membership on `GET` / `PATCH`) fails exactly its test. 116 pass.
+  - Ledger routes take no child id, so the membership check alone covers them.
+
+## Next: stage 6 write-up
+`docs/notes/auth-multi-tenancy.md`: timing leak numbers, JWT decode order, 404 vs 403, the `?minimum=` bypass, the two-layer break table.
 
 ## Open items
 - **Stage 5 gaps:**
