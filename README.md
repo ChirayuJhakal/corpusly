@@ -64,7 +64,7 @@ Built in the open, one capability at a time.
 - [x] PostgreSQL schema with migrations
 - [x] Query performance: N+1 eliminated, composite indexes with recorded query plans
 - [x] Credit ledger with concurrency safety under load
-- [ ] Auth, RBAC and tenant isolation with a test suite proving it
+- [x] Auth, RBAC and tenant isolation with a test suite proving it
 **Operations**
 - [ ] Redis caching with invalidation across all write paths
 - [ ] Async ingestion with retries, backoff and idempotency
