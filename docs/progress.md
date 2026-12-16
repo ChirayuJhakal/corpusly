@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-12. **Stage 6 (auth & multi-tenancy) in progress:** steps 1–10 done (tables, passwords, signup/login, JWT, current user, roles, every route behind auth, isolation tests and breaks). Next: the stage write-up.
+Last updated: 2026-12-16. **Stage 7 (Redis) in progress:** balance cache done (steps 1–5); next step 6, login rate limiting.
 
 ## Done
 
@@ -154,7 +154,7 @@ Full write-up with every number: `docs/notes/credit-ledger-concurrency.md`.
   - Tests: 19 pass. Mutation-checked: the sign bug and the dropped workspace filter are both caught.
 - **Step 10, write-up, done.** Note, this log, README checkbox, `CLAUDE.md` stage.
 
-### Stage 6: Auth & multi-tenancy (2026-12-09 →, in progress)
+### Stage 6: Auth & multi-tenancy (2026-12-09 → 2026-12-14)
 JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every route behind auth, tenant isolation proven by tests. Closes the "anyone can grant credits" gap and the `GET /workspaces/` list that shows every tenant.
 - **Step 1, tables (`c089dd7`).** `users` (uuid PK, unique email) and `members` as the user↔workspace many-to-many with a role; composite PK `(user_id, workspace_id)`, no extra index (decided).
 - **Step 2, passwords (`9a6c60f`).** Argon2id via `argon2-cffi` (memory-hard; ~38 ms per hash at the defaults), random salt per hash embedded in the string. A corrupt stored hash returns False and logs an error without the password or hash. Fixed: Alembic's `fileConfig` was disabling app loggers.
@@ -192,8 +192,27 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
   - `tests/test_isolation.py` (6 tests: read and rename via both URL shapes, list, a control). Each of 5 breaks (filter in `get` / `update` / `list_for_workspace`, membership on `GET` / `PATCH`) fails exactly its test. 116 pass.
   - Ledger routes take no child id, so the membership check alone covers them.
 
-## Next: stage 6 write-up
-`docs/notes/auth-multi-tenancy.md`: timing leak numbers, JWT decode order, 404 vs 403, the `?minimum=` bypass, the two-layer break table.
+- **Step 11, write-up, done.** `docs/notes/auth-multi-tenancy.md`, README checkbox, `CLAUDE.md` stage.
+
+### Stage 7: Redis (2026-12-14 → )
+Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate every write path, 5 break it (stale read, cache-aside race), 6 login rate limit, 7 Redis down, 8 write-up.
+
+- **Step 1, measure, done.** `scripts/measure_requests.py`: SQL per request, p50/p95, DB time split into user lookup / role lookup / route SQL.
+  - Auth lookups: about 0.3 + 0.2 ms locally (15–18% of p50); with 1 ms latency per statement about 1.4 + 1.3 ms (36–43%).
+  - `GET /balance` SUM: 3.1 ms at 10k ledger entries, 7.7 ms at 100k, 81 ms at 1M (request p50 89.5, p95 101.8 ms). The only cost that grows.
+- **Step 2, choose, done.** Cache the balance read only.
+  - Not auth lookups: they save about 0.5 ms (Redis has a round trip too), and a cached user/role keeps a deleted user or removed member in for the TTL.
+  - Debit never reads the cache: it checks funds with a fresh SUM under the workspace lock. A cached balance would let two debits pass on the same stale value (negative balance).
+- **Step 3, read-through cache, done.** `cache/balance.py` `CachedBalance` wraps `LedgerRepository` (not inside it: `debit` calls `get_balance`). Key `balance:{workspace_id}`, TTL 60 s. Module-level client in `redis_client.py`, ping/close in `lifespan`. Tests use Redis db 15, flushed per test, guarded like the DB.
+  - `GET /balance` hits: p50 6.27 → 2.96 ms at 10k entries, **89.5 → 2.75 ms at 1M**; 3 → 2 statements. A miss still pays the full SUM.
+  - Before invalidation, `test_debit_more_than_balance_is_refused_and_writes_nothing` failed: balance 50 after a debit to 0 (stale read).
+- **Step 4, invalidation, done.** `grant` and `debit` record the key on `session.info` (`invalidate_on_commit`); `get_session` deletes after its `with` block, i.e. only after a successful commit. Before the commit, a reader could cache the pre-write value; a second `yield` dependency would also run before the commit (teardown is in reverse order).
+  - Found while checking: circular import (repository ↔ cache, fixed with `cache/keys.py`), the session not passed to the cleanup, `delete(None)` / `delete(set)` DataErrors.
+  - `tests/test_balance_cache.py` (5 tests), mutation-checked: no grant/debit invalidation, no cleanup, and debit reading a planted cached balance each fail their test. 121 pass.
+- **Step 5, break it, done.** `scripts/race_balance_cache.py`: cache-aside race with delete-after-commit.
+  - Forced (reader paused between SUM and SET, debit commits in the gap): the cache holds 600 vs real 570; stale for 60.1 s (TTL 60), 5.1 s (TTL 5), forever without a TTL.
+  - Unforced, 500 rounds of reader + debit started together: 0–1 stale at 0 ms SUM-to-SET gap, 56 (11%) at 1 ms, 500 (100%) at 5 ms.
+  - Decision: keep the TTL as the bound (display-only value). A version counter + `WATCH`/`MULTI` (optimistic) would close it; a distributed lock would make reads wait on writes.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -203,6 +222,7 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
   - The threadpool/pool deadlock at ≥ 50 concurrent requests is unfixed; deferred to the load-testing stage.
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
 - **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
+- **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later).
 - Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.

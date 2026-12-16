@@ -3,9 +3,11 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from corpusly.cache.keys import balance_key
 from corpusly.errors import IdempotencyKeyReused, InsufficientFunds
 from corpusly.models.ledger_entries import EntryTypeEnum, LedgerEntries
 from corpusly.models.workspaces import Workspaces
+from corpusly.redis_client import invalidate_on_commit
 from corpusly.schemas.ledger_entries import LedgerEntrySchema
 
 
@@ -32,6 +34,7 @@ class LedgerRepository:
         new_entry = LedgerEntries(amount=amount, entry_type=EntryTypeEnum.grant, workspace_id=workspace_id)
         self.session.add(new_entry)
         self.session.flush()
+        invalidate_on_commit(self.session, balance_key(workspace_id))
         return _to_ledger_entry(new_entry)
 
     def debit(self, workspace_id: uuid.UUID, amount: int, idempotency_key: str) -> LedgerEntrySchema:
@@ -76,6 +79,7 @@ class LedgerRepository:
         )
         self.session.add(new_entry)
         self.session.flush()
+        invalidate_on_commit(self.session, balance_key(workspace_id))
         return _to_ledger_entry(new_entry)
 
 

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 
 from corpusly.database import engine
+from corpusly.redis_client import redis_client
 from corpusly.routes import auth, documents, ledger_entries, workspace
 
 
@@ -11,7 +12,9 @@ from corpusly.routes import auth, documents, ledger_entries, workspace
 async def lifespan(app: FastAPI):
     # startup: runs once, before the first request
     with engine.connect(): pass
-    yield                       # the app serves requests while paused here
+    redis_client.ping()
+    yield                        # the app serves requests while paused here
+    redis_client.close()
     engine.dispose()             # shutdown: runs once, after the last request
 
 app = FastAPI(lifespan=lifespan)

@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException
 
 from corpusly.dependencies import (
+    CachedBalanceDep,
     LedgerRepo,
     WorkspaceEditor,
     WorkspaceOwner,
@@ -24,8 +25,8 @@ router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["ledger"])
 # the caller's (no members row either way), so routes don't look the workspace up.
 
 @router.get('/balance')
-def get_workspace_credit_balance(workspace_id: UUID, membership: WorkspaceViewer, ledger: LedgerRepo) -> LedgerBalanceResponse:
-    workspace_credit_balance = ledger.get_balance(workspace_id)
+def get_workspace_credit_balance(workspace_id: UUID, membership: WorkspaceViewer, balances: CachedBalanceDep) -> LedgerBalanceResponse:
+    workspace_credit_balance = balances.get(workspace_id)
     return LedgerBalanceResponse(workspace_credit_balance=workspace_credit_balance)
 
 @router.post('/credits')

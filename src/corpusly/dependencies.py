@@ -5,11 +5,14 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
+from redis import Redis
 from sqlalchemy.orm import Session
 
+from corpusly.cache.balance import CachedBalance
 from corpusly.database import SessionMaker
 from corpusly.errors import InvalidToken
 from corpusly.models.members import ROLE_RANKS, MembersRoleEnum
+from corpusly.redis_client import redis_client
 from corpusly.repositories.auth import AuthRepository
 from corpusly.repositories.documents import DocumentRepository
 from corpusly.repositories.ledger import LedgerRepository
@@ -20,11 +23,21 @@ from corpusly.security.tokens import decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
+def cleanup_post_commit(session: Session) -> None:
+    keys = session.info.get("redis_keys_to_delete")
+    if keys:
+        redis_client.delete(*keys)
+
+
 # dependency with yield that borrows one connection. It takes one lazily, at the first query, and that's also when the transaction begins.
 # You never write commit() or rollback() yourself. Because the with block surrounds the yield, the transaction always ends correctly, whichever way the request ends.
 def get_session() -> Iterator[Session]:
     with SessionMaker.begin() as session:
         yield session
+    cleanup_post_commit(session)
+
+def get_redis_client() -> Redis:
+    return redis_client
 
 # scope="function" goes here, on the dependency that commits. It makes the code after yield run before the response is sent, so a 200 means the data is saved.
 DbSession = Annotated[Session, Depends(get_session, scope='function')]
@@ -49,6 +62,12 @@ DocumentRepo = Annotated[DocumentRepository, Depends(get_document_repository)]
 LedgerRepo = Annotated[LedgerRepository, Depends(get_ledger_entry_repository)]
 AuthRepo = Annotated[AuthRepository, Depends(get_auth_repository)]
 MembersRepo = Annotated[MembersRepository, Depends(get_members_repository)]
+RedisClient = Annotated[Redis, Depends(get_redis_client)]
+
+def get_cached_balance(redis: RedisClient, ledger: LedgerRepo) -> CachedBalance:
+    return CachedBalance(redis, ledger)
+
+CachedBalanceDep = Annotated[CachedBalance, Depends(get_cached_balance)]
 
 
 def _credentials_error() -> HTTPException:

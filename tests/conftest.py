@@ -1,6 +1,8 @@
 import os
 
 os.environ["DATABASE_URL"] = 'postgresql+psycopg://corpusly@localhost:5432/corpusly_test'
+# Redis database 15 for tests; dev uses 0. clean_tables flushes it before each test.
+os.environ["REDIS_URL"] = 'redis://localhost:6379/15'
 
 import pytest
 from alembic.config import Config
@@ -10,6 +12,7 @@ from sqlalchemy import text
 from alembic import command
 from corpusly.database import engine
 from corpusly.main import app
+from corpusly.redis_client import redis_client
 
 cfg = Config("alembic.ini")
 
@@ -33,6 +36,12 @@ def clean_tables(test_database):
     # All tables in one statement: the FKs to workspaces won't let it be truncated alone.
     with engine.begin() as conn:
         conn.execute(text("TRUNCATE members, users, ledger_entries, documents, workspaces;"))
+    # The cache must be emptied with the tables, or a test reads balances cached by
+    # an earlier one. Same guard as the database: never flush anything but db 15.
+    db = redis_client.connection_pool.connection_kwargs.get("db")
+    if db != 15:
+        pytest.exit(f"refusing to run: tests would flush redis db {db!r}", returncode=1)
+    redis_client.flushdb()
 
 
 @pytest.fixture(scope='session')
