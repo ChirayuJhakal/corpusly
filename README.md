@@ -66,7 +66,7 @@ Built in the open, one capability at a time.
 - [x] Credit ledger with concurrency safety under load
 - [x] Auth, RBAC and tenant isolation with a test suite proving it
 **Operations**
-- [ ] Redis caching with invalidation across all write paths
+- [x] Redis caching with invalidation across all write paths
 - [ ] Async ingestion with retries, backoff and idempotency
 - [ ] Integration test suite against a real database
 - [ ] Containerised, CI on every push

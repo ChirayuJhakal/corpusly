@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-16. **Stage 7 (Redis) in progress:** balance cache done (steps 1–5); next step 6, login rate limiting.
+Last updated: 2026-12-19. **Stage 7 (Redis) complete.** Next stage: queues.
 
 ## Done
 
@@ -194,7 +194,7 @@ JWT and RBAC by hand: members with `owner` / `editor` / `viewer` roles, every ro
 
 - **Step 11, write-up, done.** `docs/notes/auth-multi-tenancy.md`, README checkbox, `CLAUDE.md` stage.
 
-### Stage 7: Redis (2026-12-14 → )
+### Stage 7: Redis (2026-12-14 → 2026-12-19)
 Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate every write path, 5 break it (stale read, cache-aside race), 6 login rate limit, 7 Redis down, 8 write-up.
 
 - **Step 1, measure, done.** `scripts/measure_requests.py`: SQL per request, p50/p95, DB time split into user lookup / role lookup / route SQL.
@@ -213,6 +213,17 @@ Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate eve
   - Forced (reader paused between SUM and SET, debit commits in the gap): the cache holds 600 vs real 570; stale for 60.1 s (TTL 60), 5.1 s (TTL 5), forever without a TTL.
   - Unforced, 500 rounds of reader + debit started together: 0–1 stale at 0 ms SUM-to-SET gap, 56 (11%) at 1 ms, 500 (100%) at 5 ms.
   - Decision: keep the TTL as the bound (display-only value). A version counter + `WATCH`/`MULTI` (optimistic) would close it; a distributed lock would make reads wait on writes.
+- **Step 6, login rate limit, done.** `security/rate_limit.py`: failed logins per normalised email (10) and per IP (50), fixed 15-minute window, `INCR` + `EXPIRE NX` in one pipeline. Checked before the user lookup and Argon2; unknown emails counted the same (no enumeration via 429); success resets the email counter only.
+  - Real server, one IP: real and unknown email both `401 ×10` then `429` (`Retry-After: 900`); correct password while blocked 429; spray trips at the 51st failure. 429 costs 2.5 ms vs 39.9 ms for a 401.
+  - Found while checking: increment inside `retry_after` (every login counted, no expiry), `str > int`, `>` for `>=`, non-blocking key's TTL in `Retry-After`, `Retry-After: -2` when a key expires between GET and TTL.
+  - `tests/test_login_rate_limit.py` (9 tests), each of 8 bugs fails a test (`min` for `max` was missed until a `Retry-After` test was added).
+- **Step 7, Redis down, done.** Before: startup refused; balance and login 500; debit and credits committed then 500 (a retried credit granted twice, SUM 120 → 170). After: every Redis call fails open on `RedisError` with a warning; balance from SUM, writes 200, login unlimited, startup warns.
+  - A failing call took 3.7 s (refused) / 7.5 s (unreachable) with 0.25 s timeouts because of redis-py's default 3 retries; with `retries=0`, 0.002 s / 0.25 s. `tests/test_redis_down.py` 132 s → 1.4 s.
+  - Redis restarted under the running app: cache and limit resume. 135 pass.
+- **Step 8, write-up, done.** `docs/notes/redis.md`, README checkbox, `CLAUDE.md` stage.
+
+## Next: queues
+Async ingestion with retries, backoff and idempotency.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -222,7 +233,7 @@ Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate eve
   - The threadpool/pool deadlock at ≥ 50 concurrent requests is unfixed; deferred to the load-testing stage.
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
 - **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
-- **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later).
+- **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later). Credits has no idempotency key (a retry after any post-commit failure double-grants). One warning per request during a Redis outage (log sampling: observability stage). `request.client.host` behind a proxy (deploy stage). Cache-aside race bounded by the 60 s TTL, not closed (version check + `WATCH`/`MULTI` documented).
 - Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.
