@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Annotated
@@ -6,6 +7,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
 from corpusly.cache.balance import CachedBalance
@@ -19,14 +21,20 @@ from corpusly.repositories.ledger import LedgerRepository
 from corpusly.repositories.members import MembersRepository
 from corpusly.repositories.workspaces import WorkspaceRepository
 from corpusly.schemas.auth import UserRecord
+from corpusly.security.rate_limit import LoginRateLimiter
 from corpusly.security.tokens import decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+logger = logging.getLogger(__name__)
 
 def cleanup_post_commit(session: Session) -> None:
     keys = session.info.get("redis_keys_to_delete")
-    if keys:
+    if not keys:
+        return
+    try:
         redis_client.delete(*keys)
+    except RedisError as exc:
+        logger.warning("cache invalidation failed after commit, stale until TTL: %s %s", sorted(keys), exc)
 
 
 # dependency with yield that borrows one connection. It takes one lazily, at the first query, and that's also when the transaction begins.
@@ -68,6 +76,13 @@ def get_cached_balance(redis: RedisClient, ledger: LedgerRepo) -> CachedBalance:
     return CachedBalance(redis, ledger)
 
 CachedBalanceDep = Annotated[CachedBalance, Depends(get_cached_balance)]
+
+
+def get_login_rate_limiter(redis: RedisClient) -> LoginRateLimiter:
+    return LoginRateLimiter(redis)
+
+
+LoginLimiter = Annotated[LoginRateLimiter, Depends(get_login_rate_limiter)]
 
 
 def _credentials_error() -> HTTPException:

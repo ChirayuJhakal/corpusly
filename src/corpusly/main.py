@@ -1,18 +1,25 @@
+import logging
 import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from redis.exceptions import RedisError
 
 from corpusly.database import engine
 from corpusly.redis_client import redis_client
 from corpusly.routes import auth, documents, ledger_entries, workspace
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # startup: runs once, before the first request
     with engine.connect(): pass
-    redis_client.ping()
+    try:
+        redis_client.ping()
+    except RedisError as exc:
+        logger.warning("redis unreachable at startup, running without cache and login rate limit: %s", exc)
     yield                        # the app serves requests while paused here
     redis_client.close()
     engine.dispose()             # shutdown: runs once, after the last request

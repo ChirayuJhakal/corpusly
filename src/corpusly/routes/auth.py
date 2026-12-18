@@ -1,6 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from corpusly.dependencies import AuthRepo, CurrentUser
+from corpusly.dependencies import AuthRepo, CurrentUser, LoginLimiter
 from corpusly.errors import EmailTaken
 from corpusly.schemas.auth import (
     LoginData,
@@ -27,12 +27,22 @@ def signup(signup_data: SignUpData, auth: AuthRepo) -> SignUpResponse:
 
 
 @router.post('/login')
-def login(login_data: LoginData, auth: AuthRepo) -> LoginResponse:
+def login(login_data: LoginData, request: Request, auth: AuthRepo, limiter: LoginLimiter) -> LoginResponse:
+    ip = request.client.host if request.client else "unknown"
+    wait = limiter.retry_after(ip, login_data.email)
+    if wait is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="too many failed login attempts",
+            headers={"Retry-After": str(wait)},
+        )
     existing_user = auth.fetch_user_from_email(login_data.email)
     hash_to_check = existing_user.hashed_password if existing_user else DUMMY_HASH
     is_password_verified = verify_password(hash_to_check, login_data.password)
     if existing_user is None or not is_password_verified:
+        limiter.record_failure(ip, login_data.email)
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+    limiter.reset_email(login_data.email)
     return LoginResponse(token_type='bearer', access_token=create_access_token(user_id=existing_user.user_id))
 
 

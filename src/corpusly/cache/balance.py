@@ -1,6 +1,8 @@
+import logging
 from uuid import UUID
 
 from redis import Redis
+from redis.exceptions import RedisError
 
 from corpusly.cache.keys import balance_key
 from corpusly.repositories.ledger import LedgerRepository
@@ -11,6 +13,8 @@ from corpusly.repositories.ledger import LedgerRepository
 # with a fresh SUM under the workspace lock and never comes through here.
 BALANCE_TTL_SECONDS = 60
 
+logger = logging.getLogger(__name__)
+
 class CachedBalance:
     def __init__(self, redis: Redis, ledger: LedgerRepository) -> None:
         self.redis = redis
@@ -18,9 +22,16 @@ class CachedBalance:
 
     def get(self, workspace_id: UUID) -> int:
         key = balance_key(workspace_id)
-        cached = self.redis.get(key)
+        try:
+            cached = self.redis.get(key)
+        except RedisError as exc:
+            logger.warning("balance cache read failed, using SUM: %s", exc)
+            cached = None
         if cached is not None:
             return int(cached)
         balance = self.ledger.get_balance(workspace_id)
-        self.redis.set(key, balance, ex=BALANCE_TTL_SECONDS)
+        try:
+            self.redis.set(key, balance, ex=BALANCE_TTL_SECONDS)
+        except RedisError as exc:
+            logger.warning("balance cache write failed: %s", exc)
         return balance

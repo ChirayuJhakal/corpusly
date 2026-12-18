@@ -8,11 +8,8 @@ from sqlalchemy.orm import Session
 from corpusly.errors import EmailTaken
 from corpusly.models import Users
 from corpusly.schemas.auth import UserRecord
+from corpusly.security.emails import normalise_email
 from corpusly.security.passwords import hash_password
-
-
-def _normalise_email(email: str) -> str:
-    return email.strip().lower()
 
 
 def _to_user(user: Users) -> UserRecord:
@@ -30,7 +27,7 @@ class AuthRepository:
         self.session = session
 
     def create_user(self, email: str, password: str) -> UserRecord:
-        email = _normalise_email(email)
+        email = normalise_email(email)
         new_user = Users(email=email, hashed_password=hash_password(password))
         try:
             self.session.add(new_user)
@@ -42,7 +39,7 @@ class AuthRepository:
         return _to_user(new_user)
 
     def fetch_user_from_email(self, email: str) -> UserRecord | None:
-        user = self.session.scalar(select(Users).where(Users.email == _normalise_email(email)))
+        user = self.session.scalar(select(Users).where(Users.email == normalise_email(email)))
         return _to_user(user) if user is not None else None
 
     def fetch_user_from_userid(self, user_id: UUID) -> UserRecord | None:
