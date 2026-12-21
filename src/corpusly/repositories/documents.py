@@ -1,6 +1,7 @@
+from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import and_, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from corpusly.models import Documents, DocumentStatusEnum
@@ -16,6 +17,7 @@ def _to_document(document: Documents) -> Document:
         workspace_id=str(document.workspace_id),
         document_name=document.document_name,
         status=document.document_status,
+        error=document.error,
         created_at=document.created_at,
         updated_at=document.updated_at,
     )
@@ -101,14 +103,65 @@ class DocumentRepository:
         document = self.session.scalars(stmt).one_or_none()
         return _to_document(document) if document is not None else None
 
-    def claim(self, workspace_id: UUID, document_id: UUID) -> bool:
+    def claim(self, workspace_id: UUID, document_id: UUID, lease: timedelta) -> UUID | None:
         stmt = (
             update(Documents)
             .where(
                 Documents.workspace_id == workspace_id,
                 Documents.document_id == document_id,
-                Documents.document_status == DocumentStatusEnum.pending,
+                or_(
+                    Documents.document_status == DocumentStatusEnum.pending,
+                    and_(
+                        Documents.document_status == DocumentStatusEnum.processing,
+                        Documents.claimed_at < func.now() - lease,
+                    ),
+                ),
             )
-            .values(document_status=DocumentStatusEnum.processing, updated_at=func.now())
+            .values(
+                document_status=DocumentStatusEnum.processing,
+                claimed_at=func.now(),
+                claim_token=func.gen_random_uuid(),
+                updated_at=func.now(),
+            )
+            .returning(Documents.claim_token)
+        )
+        return self.session.scalar(stmt)
+
+    def lease_remaining(self, workspace_id: UUID, document_id: UUID, lease: timedelta) -> float | None:
+        stmt = select(
+            func.extract("epoch", Documents.claimed_at + lease - func.now())
+        ).where(
+            Documents.workspace_id == workspace_id,
+            Documents.document_id == document_id,
+            Documents.document_status == DocumentStatusEnum.processing,
+        )
+        remaining = self.session.scalar(stmt)
+        return None if remaining is None else max(float(remaining), 0.0)
+
+    def _from_processing(self, workspace_id: UUID, document_id: UUID, claim_token: UUID, **values) -> bool:
+        stmt = (
+            update(Documents)
+            .where(
+                Documents.workspace_id == workspace_id,
+                Documents.document_id == document_id,
+                Documents.document_status == DocumentStatusEnum.processing,
+                Documents.claim_token == claim_token,
+            )
+            .values(**values, updated_at=func.now())
         )
         return self.session.execute(stmt).rowcount == 1
+
+    def release(self, workspace_id: UUID, document_id: UUID, claim_token: UUID) -> bool:
+        return self._from_processing(
+            workspace_id, document_id, document_status=DocumentStatusEnum.pending, claim_token=claim_token
+        )
+
+    def fail(self, workspace_id: UUID, document_id: UUID, reason: str, claim_token: UUID) -> bool:
+        return self._from_processing(
+            workspace_id, document_id, document_status=DocumentStatusEnum.failed, claim_token=claim_token, error=reason
+        )
+
+    def mark_ready(self, workspace_id: UUID, document_id: UUID, claim_token: UUID) -> bool:
+        return self._from_processing(
+            workspace_id, document_id, document_status=DocumentStatusEnum.ready, claim_token=claim_token, error=None
+        )

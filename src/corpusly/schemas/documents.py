@@ -8,7 +8,8 @@ class Document(BaseModel):
     document_id: str
     workspace_id: str
     document_name: str
-    status: Literal["pending", "processing", "ready", "failed"] 
+    error: str | None
+    status: Literal["pending", "processing", "ready", "failed"]
     created_at: datetime
     updated_at: datetime
 

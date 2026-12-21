@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-21. **Stage 8 (queues) in progress:** steps 1–5 of 9 done; next step 6, retries and failures.
+Last updated: 2026-12-21. **Stage 8 (queues) in progress:** steps 1–7 of 9 done; next step 8, enqueue lost after commit.
 
 ## Done
 
@@ -230,12 +230,19 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
   - Cause: the stage 5 threadpool/pool deadlock. Requests holding connections need a thread for their next step; all 40 threads are probes waiting for a connection. Only the 30 s pool timeout breaks it.
 - **Step 2, data model, done.** One migration `9e84a7c2307d`: `documents.content`, `UNIQUE (workspace_id, document_id)` on documents, `chunks` with `UNIQUE (document_id, chunk_index)`, composite FK `(workspace_id, document_id)` → documents `ON DELETE CASCADE`, `CHECK (chunk_index >= 0)`. Content not returned by the API.
   - Gate 3 in psql: a chunk with another workspace's id → `violates foreign key constraint "fk_chunks_workspace_id_document_id_documents"`; duplicate `(document_id, chunk_index)` → unique violation; `chunk_index = -1` → check violation.
-- **Step 3, queue, done.** Celery, broker Redis db 1 (`CELERY_BROKER_URL`; tests use `memory://`). Messages carry ids only. `after_commit(session, action)` replaces `invalidate_on_commit`: cache deletes and enqueues both run after `get_session`'s commit. `POST /documents` returns 202 `pending`.
+- **Step 3, queue, done.** Celery, broker Redis (`CELERY_BROKER_URL`, db 1 since step 7; tests use `memory://`). Messages carry ids only. `after_commit(session, action)` replaces `invalidate_on_commit`: cache deletes and enqueues both run after `get_session`'s commit. `POST /documents` returns 202 `pending`.
   - End to end: 202 in 138 ms, `ready` after 10.6 s, 50 chunks. Same load script: N=15 → `/auth/me` p50 23 ms, 0 errors, all ingested after 21.1 s; N=40 → p50 25 ms, 0 errors, 41.4 s (11 worker processes).
   - Found: deleting a workspace mid-ingest → 11 in-flight tasks `ForeignKeyViolation` (handled in step 6).
 - **Step 4, claim, done.** `claim()` = `UPDATE … SET processing WHERE … AND status = 'pending'`, rowcount 1 wins. Worker: transaction 1 claim + read content → ingest with no connection → transaction 2 chunks + `ready`. One transaction would make a second worker wait 10 s, hide `processing` from pollers, and hold a connection idle for 10 s per task (max_connections 100 shared).
   - `tests/test_ingestion.py` (8 tests), each of 4 bugs fails its test (no status condition, no workspace scope, claim result ignored, ingest inside the transaction).
 - **Step 5, idempotency, mostly done by step 4:** a second delivery can't claim; transaction 2 writes chunks and `ready` together. The reclaim-after-crash case comes with step 7.
+- **Step 6, retries and failures, done.** `TransientIngestError` / `PermanentIngestError` (simulated by content starting `FAIL_TRANSIENT` / `FAIL_PERMANENT`; goes away with the real embedding API). Transient: `release` (`processing → pending`), then `self.retry`, backoff `min(2^n, 60) × uniform(0.5, 1.5)`, 5 retries, then `failed` with "gave up after 6 attempts". Permanent: `failed` at once. `documents.error` column (migration `2254e51165f3`), shown in the API, cleared on `ready`. `failed` only appears when it is final.
+  - Real worker, 3 documents: permanent → `failed` at 0.1 s; normal → `ready` at 0.7 s; transient → retries in 1.0, 2.0, 5.7, 11.0, 22.6 s → `failed` at 42.5 s.
+  - 7 bugs put back, each caught (no release before retry, permanent retried, transient fails at once, `>` vs `>=`, no jitter, no cap, deleted document).
+- **Step 7, worker killed mid-ingest, done.** Before: default early ack, `kill -9` the worker 5 s into a 10 s ingest → document `processing` forever (161 s and counting), restarted worker received 0 tasks.
+  - Fix: lease + fencing token. `claim()` also takes `processing` rows with `claimed_at < now() - lease`, sets a new `claim_token`, returns it (migration `fd03d6260961`). `mark_ready` / `release` / `fail` require the token, so a worker that lost its lease writes nothing; transaction 3 runs `mark_ready` first and stops on 0 rows. Celery `acks_late=True`, `reject_on_worker_lost=True`, Redis `visibility_timeout` (300 s) > lease (60 s) and > max backoff (90 s). A claim that finds a live lease schedules a check for when it expires (a new message, so the retry budget isn't used).
+  - After (lease 20 s, visibility 60 s): whole worker killed → redelivered, reclaimed at 98 s, `ready` at 107 s. Only the pool child killed → requeued at once, "leased by another worker, checking again in 15 s", reclaimed at 21 s, `ready` at 32 s.
+  - Found: the broker was on Redis db 0, shared with the cache and rate limits (earlier queue-length checks read db 1 and meant nothing). Moved to db 1; `.env.example` now lists `JWT_SECRET`, `REDIS_URL`, `CELERY_BROKER_URL`.
 
 ## Open items
 - **Stage 5 gaps:**
