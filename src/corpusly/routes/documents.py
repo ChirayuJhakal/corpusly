@@ -26,7 +26,7 @@ def fetch_documents_from_workspace(
     )
 
 
-@router.post("/")
+@router.post("/", status_code=202)
 def add_document_into_workspace(
     workspace_id: UUID,
     document: DocumentRequest,
@@ -34,7 +34,7 @@ def add_document_into_workspace(
     documents: DocumentRepo,
 ) -> DocumentResponse:
     return DocumentResponse(
-        document=documents.create(workspace_id, document.document_name)
+        document=documents.create(workspace_id, document.document_name, document.content)
     )
 
 

@@ -133,7 +133,7 @@ def test_route_access_by_role(alice: TestClient, bob: TestClient, route: str, ro
     elif RANK[role] < RANK[minimum]:
         expected = 403
     else:
-        expected = 200
+        expected = 202 if route == "add document" else 200
     assert response.status_code == expected, response.text
 
 

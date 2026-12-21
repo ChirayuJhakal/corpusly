@@ -11,7 +11,7 @@ def test_fetch_documents_from_workspace(alice: TestClient):
     response = alice.post(
         f"/workspaces/{workspace_id}/documents", json={"document_name": "test_document"}
     )
-    assert response.status_code == 200
+    assert response.status_code == 202
     document_id = response.json()["document"]["document_id"]
 
     wrong_worspace_id = str(uuid.uuid4())
@@ -49,11 +49,11 @@ def test_cross_tenant_workspace_patch(alice: TestClient):
     document_a_name = "DocumentA"
     document_b_name = "DocumentB"
     response = alice.post(f"/workspaces/{workspace_a_id}/documents", json={"document_name": document_a_name})
-    assert response.status_code == 200
+    assert response.status_code == 202
     document_a_id = response.json()["document"]["document_id"]
 
     response = alice.post(f"/workspaces/{workspace_b_id}/documents", json={"document_name": document_b_name})
-    assert response.status_code == 200
+    assert response.status_code == 202
     document_b_id = response.json()["document"]["document_id"]
 
     response = alice.get(f"/workspaces/{workspace_b_id}/documents/{document_a_id}")

@@ -3,6 +3,7 @@ import os
 os.environ["DATABASE_URL"] = 'postgresql+psycopg://corpusly@localhost:5432/corpusly_test'
 # Redis database 15 for tests; dev uses 0. clean_tables flushes it before each test.
 os.environ["REDIS_URL"] = 'redis://localhost:6379/15'
+os.environ["CELERY_BROKER_URL"] = 'memory://'
 
 import pytest
 from alembic.config import Config
@@ -35,7 +36,7 @@ def clean_tables(test_database):
     # and a failing test leaves its rows behind to inspect in psql.
     # All tables in one statement: the FKs to workspaces won't let it be truncated alone.
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE members, users, ledger_entries, documents, workspaces;"))
+        conn.execute(text("TRUNCATE chunks, members, users, ledger_entries, documents, workspaces;"))
     # The cache must be emptied with the tables, or a test reads balances cached by
     # an earlier one. Same guard as the database: never flush anything but db 15.
     db = redis_client.connection_pool.connection_kwargs.get("db")

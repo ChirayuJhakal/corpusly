@@ -18,6 +18,7 @@ from corpusly.cache.keys import balance_key
 from corpusly.dependencies import get_redis_client
 from corpusly.main import app
 from corpusly.redis_client import redis_client
+from corpusly.repositories import ledger as ledger_repository
 from corpusly.security.rate_limit import EMAIL_TRY_LIMIT
 
 PASSWORD = "correct horse battery staple"
@@ -42,6 +43,7 @@ def redis_down(broken_redis: Redis, monkeypatch: pytest.MonkeyPatch):
     # module-level client that get_session's post-commit cleanup uses.
     app.dependency_overrides[get_redis_client] = lambda: broken_redis
     monkeypatch.setattr(dependencies, "redis_client", broken_redis)
+    monkeypatch.setattr(ledger_repository, "redis_client", broken_redis)
     yield
     app.dependency_overrides.pop(get_redis_client, None)
 
@@ -92,6 +94,8 @@ def test_failed_invalidation_leaves_the_cache_stale_until_ttl(
     assert _balance(alice, workspace_id).json()["workspace_credit_balance"] == 100
 
     monkeypatch.setattr(dependencies, "redis_client", broken_redis)
+
+    monkeypatch.setattr(ledger_repository, "redis_client", broken_redis)
     assert _debit(alice, workspace_id, 30).status_code == 200
     monkeypatch.undo()
 

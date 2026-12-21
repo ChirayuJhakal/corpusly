@@ -3,7 +3,8 @@ from uuid import UUID
 from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session
 
-from corpusly.models import Documents
+from corpusly.models import Documents, DocumentStatusEnum
+from corpusly.redis_client import after_commit
 from corpusly.schemas.documents import Document
 
 
@@ -25,11 +26,17 @@ class DocumentRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def create(self, workspace_id: UUID, document_name: str) -> Document:
-        new_document = Documents(document_name=document_name, workspace_id=workspace_id)
+    def create(self, workspace_id: UUID, document_name: str, content: str) -> Document:
+        new_document = Documents(
+            document_name=document_name, content=content, workspace_id=workspace_id
+        )
         self.session.add(new_document)
         # flush sends the INSERT now; RETURNING fills in id, status and timestamps.
         self.session.flush()
+        from corpusly.worker import ingest_document
+
+        document_id = new_document.document_id
+        after_commit(self.session, lambda: ingest_document.delay(str(workspace_id), str(document_id)))
         return _to_document(new_document)
 
     def get(self, workspace_id: UUID, document_id: UUID) -> Document | None:
@@ -41,6 +48,13 @@ class DocumentRepository:
         )
         document = self.session.scalars(stmt).one_or_none()
         return _to_document(document) if document is not None else None
+
+    def get_content(self, workspace_id: UUID, document_id: UUID) -> str | None:
+        stmt = select(Documents.content).where(
+            Documents.workspace_id == workspace_id,
+            Documents.document_id == document_id,
+        )
+        return self.session.scalar(stmt)
 
     def list_for_workspace(
         self, workspace_id: UUID, limit: int, offset: int
@@ -86,3 +100,15 @@ class DocumentRepository:
         )
         document = self.session.scalars(stmt).one_or_none()
         return _to_document(document) if document is not None else None
+
+    def claim(self, workspace_id: UUID, document_id: UUID) -> bool:
+        stmt = (
+            update(Documents)
+            .where(
+                Documents.workspace_id == workspace_id,
+                Documents.document_id == document_id,
+                Documents.document_status == DocumentStatusEnum.pending,
+            )
+            .values(document_status=DocumentStatusEnum.processing, updated_at=func.now())
+        )
+        return self.session.execute(stmt).rowcount == 1

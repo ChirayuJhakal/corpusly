@@ -3,7 +3,16 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text, Uuid, func
+from sqlalchemy import (
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from corpusly.database import Base
@@ -23,6 +32,7 @@ class Documents(Base):
 
     document_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=func.gen_random_uuid())
     document_name: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, server_default='')
     document_status: Mapped[DocumentStatusEnum] = mapped_column(Enum(DocumentStatusEnum, name="document_status_enum", values_callable=lambda e: [m.value for m in e]), nullable=False, server_default='pending')
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('workspaces.workspace_id', ondelete='CASCADE'))
     workspace: Mapped["Workspaces"] = relationship(back_populates='documents', lazy="raise")
@@ -30,4 +40,5 @@ class Documents(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     __table_args__ = (
         Index("ix_documents_workspace_id_created_at", "workspace_id", "created_at"),
+        UniqueConstraint('workspace_id', 'document_id', name='uq_documents_workspace_id_document_id'),
     )

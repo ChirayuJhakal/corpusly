@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
@@ -15,10 +17,5 @@ redis_client = Redis.from_url(
     retry=Retry(NoBackoff(), retries=0),
 )
 
-def invalidate_on_commit(session: Session, *keys: str) -> None:
-    """Record cache keys to delete once this session's transaction commits.
-
-    Only records: get_session deletes them after its commit. Not a Redis call, so a
-    repository can use it without ever reading the cache.
-    """
-    session.info.setdefault("redis_keys_to_delete", set()).update(keys)
+def after_commit(session: Session, action: Callable[[], object]) -> None:
+    session.info.setdefault("after_commit", []).append(action)

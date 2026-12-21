@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-19. **Stage 7 (Redis) complete.** Next stage: queues.
+Last updated: 2026-12-21. **Stage 8 (queues) in progress:** steps 1–5 of 9 done; next step 6, retries and failures.
 
 ## Done
 
@@ -222,8 +222,20 @@ Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate eve
   - Redis restarted under the running app: cache and limit resume. 135 pass.
 - **Step 8, write-up, done.** `docs/notes/redis.md`, README checkbox, `CLAUDE.md` stage.
 
-## Next: queues
-Async ingestion with retries, backoff and idempotency.
+### Stage 8: Queues, async ingestion (2026-12-19 → )
+Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 claim + status machine, 5 idempotency, 6 retries and failures, 7 break: worker crash mid-ingest, 8 break: enqueue lost after commit, 9 write-up.
+
+- **Step 1, sync ingestion under load, done.** `ingestion.py` (500-char chunks, 0.2 s simulated embedding per chunk) inside `POST /documents`; `scripts/load_sync_ingest.py` (N concurrent 10 s uploads, a `GET /auth/me` every 100 ms).
+  - N=5: `/auth/me` unaffected. N=10: p50 52.6 s, 49 of 99 got 500 (`QueuePool … timeout 30`), `/health` stopped answering, recovered ~50 s after the uploads. N=15: 786 × 500, never recovered, needed `kill -9`.
+  - Cause: the stage 5 threadpool/pool deadlock. Requests holding connections need a thread for their next step; all 40 threads are probes waiting for a connection. Only the 30 s pool timeout breaks it.
+- **Step 2, data model, done.** One migration `9e84a7c2307d`: `documents.content`, `UNIQUE (workspace_id, document_id)` on documents, `chunks` with `UNIQUE (document_id, chunk_index)`, composite FK `(workspace_id, document_id)` → documents `ON DELETE CASCADE`, `CHECK (chunk_index >= 0)`. Content not returned by the API.
+  - Gate 3 in psql: a chunk with another workspace's id → `violates foreign key constraint "fk_chunks_workspace_id_document_id_documents"`; duplicate `(document_id, chunk_index)` → unique violation; `chunk_index = -1` → check violation.
+- **Step 3, queue, done.** Celery, broker Redis db 1 (`CELERY_BROKER_URL`; tests use `memory://`). Messages carry ids only. `after_commit(session, action)` replaces `invalidate_on_commit`: cache deletes and enqueues both run after `get_session`'s commit. `POST /documents` returns 202 `pending`.
+  - End to end: 202 in 138 ms, `ready` after 10.6 s, 50 chunks. Same load script: N=15 → `/auth/me` p50 23 ms, 0 errors, all ingested after 21.1 s; N=40 → p50 25 ms, 0 errors, 41.4 s (11 worker processes).
+  - Found: deleting a workspace mid-ingest → 11 in-flight tasks `ForeignKeyViolation` (handled in step 6).
+- **Step 4, claim, done.** `claim()` = `UPDATE … SET processing WHERE … AND status = 'pending'`, rowcount 1 wins. Worker: transaction 1 claim + read content → ingest with no connection → transaction 2 chunks + `ready`. One transaction would make a second worker wait 10 s, hide `processing` from pollers, and hold a connection idle for 10 s per task (max_connections 100 shared).
+  - `tests/test_ingestion.py` (8 tests), each of 4 bugs fails its test (no status condition, no workspace scope, claim result ignored, ingest inside the transaction).
+- **Step 5, idempotency, mostly done by step 4:** a second delivery can't claim; transaction 2 writes chunks and `ready` together. The reclaim-after-crash case comes with step 7.
 
 ## Open items
 - **Stage 5 gaps:**

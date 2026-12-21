@@ -28,13 +28,11 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 logger = logging.getLogger(__name__)
 
 def cleanup_post_commit(session: Session) -> None:
-    keys = session.info.get("redis_keys_to_delete")
-    if not keys:
-        return
-    try:
-        redis_client.delete(*keys)
-    except RedisError as exc:
-        logger.warning("cache invalidation failed after commit, stale until TTL: %s %s", sorted(keys), exc)
+    for action in session.info.get("after_commit", []):
+        try:
+            action()
+        except RedisError as exc:
+            logger.warning("after commit action failed: %s %s", action, exc)
 
 
 # dependency with yield that borrows one connection. It takes one lazily, at the first query, and that's also when the transaction begins.
