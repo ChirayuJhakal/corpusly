@@ -67,7 +67,7 @@ Built in the open, one capability at a time.
 - [x] Auth, RBAC and tenant isolation with a test suite proving it
 **Operations**
 - [x] Redis caching with invalidation across all write paths
-- [ ] Async ingestion with retries, backoff and idempotency
+- [x] Async ingestion with retries, backoff and idempotency
 - [ ] Integration test suite against a real database
 - [ ] Containerised, CI on every push
 - [ ] Structured logging, distributed tracing, health checks

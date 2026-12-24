@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-24. **Stage 8 (queues) in progress:** steps 1–8 of 9 done; next step 9, write-up.
+Last updated: 2026-12-24. **Stage 8 (queues) done.** Next: testing.
 
 ## Done
 
@@ -222,7 +222,7 @@ Plan: 1 measure, 2 choose a cache target, 3 read-through cache, 4 invalidate eve
   - Redis restarted under the running app: cache and limit resume. 135 pass.
 - **Step 8, write-up, done.** `docs/notes/redis.md`, README checkbox, `CLAUDE.md` stage.
 
-### Stage 8: Queues, async ingestion (2026-12-19 → )
+### Stage 8: Queues, async ingestion (2026-12-19 → 2026-12-24)
 Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 claim + status machine, 5 idempotency, 6 retries and failures, 7 break: worker crash mid-ingest, 8 break: enqueue lost after commit, 9 write-up.
 
 - **Step 1, sync ingestion under load, done.** `ingestion.py` (500-char chunks, 0.2 s simulated embedding per chunk) inside `POST /documents`; `scripts/load_sync_ingest.py` (N concurrent 10 s uploads, a `GET /auth/me` every 100 ms).
@@ -248,6 +248,10 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
   - After (threshold 20 s, sweep 10 s, run on `corpusly_test`): `POST` with the broker down → **202 in 110 / 9 ms**; worker + beat started → both documents swept once and `ready` 39 s after upload, 50 chunks each.
   - `tests/test_sweeper.py` (8 tests), 7 bugs put back, each caught; "subquery ignores status" first survived (the outer `UPDATE` re-checks) but lets old finished rows use up the batch, so it got its own test.
   - Found: the dev DB's 4,939 seeded `pending` documents (empty content) would be swept and turned `ready` by beat on dev; the after run used `corpusly_test`.
+- **Step 9, write-up, done.** `docs/notes/queues.md`; README checkbox; `CLAUDE.md` current stage set to **Testing.**
+
+## Next: testing
+The integration suite against a real database as a stage of its own: what it covers and misses, fixtures and isolation, speed (Argon2 in login-heavy tests), and the gaps recorded below.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -258,6 +262,7 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
 - **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
 - **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later). Credits has no idempotency key (a retry after any post-commit failure double-grants). One warning per request during a Redis outage (log sampling: observability stage). `request.client.host` behind a proxy (deploy stage). Cache-aside race bounded by the 60 s TTL, not closed (version check + `WATCH`/`MULTI` documented).
+- **Stage 8 gaps:** `POST /documents` has no `Idempotency-Key` (a dropped connection after commit still duplicates on retry). Fault injection (`FAIL_TRANSIENT` / `FAIL_PERMANENT` content) lives in production code: gate it behind a setting or remove it with the real embedding API. Fixed 60 s lease (a heartbeat if documents get slower). Recovery after a whole machine dies takes 5+ min (visibility timeout). No queue metrics (observability stage). Dev DB seed: 4,939 `pending` rows would be swept by beat on dev; 5,013 seeded `processing` rows have `claimed_at` NULL and are never reclaimed. Redis persistence not configured. `scripts/load_sync_ingest.py` name is out of date. Celery's `worker_cancel_long_running_tasks_on_connection_loss` default changes in 6.0.
 - Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
 - Branch `break/sqling` (SQL injection f-string) still exists; delete it with `git branch -D break/sqling`. Also `experiment/event-loop`.
