@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
+from kombu.exceptions import OperationalError as BrokerError
 from redis import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
@@ -31,7 +32,7 @@ def cleanup_post_commit(session: Session) -> None:
     for action in session.info.get("after_commit", []):
         try:
             action()
-        except RedisError as exc:
+        except (RedisError, BrokerError) as exc:
             logger.warning("after commit action failed: %s %s", action, exc)
 
 

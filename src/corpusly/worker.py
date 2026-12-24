@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from celery import Celery
+from kombu.exceptions import OperationalError as BrokerError
 
 from corpusly.config import settings
 from corpusly.database import SessionMaker
@@ -21,6 +22,20 @@ celery_app = Celery("corpusly", broker=settings.celery_broker_url)
 celery_app.conf.broker_transport_options = {
     "visibility_timeout": settings.celery_visibility_timeout_seconds
 }
+celery_app.conf.beat_schedule = {
+    "sweep-pending": {
+        "task": "sweep_pending",
+        "schedule": settings.sweep_interval_seconds,
+        "options": {"expires": settings.sweep_interval_seconds},
+    }
+}
+
+PUBLISH_FAST = {"retry": True, "retry_policy": {"max_retries": 0}}
+SWEEP_AFTER = timedelta(seconds=settings.sweep_pending_after_seconds)
+
+
+def enqueue_ingest(workspace_id: UUID, document_id: UUID) -> None:
+    ingest_document.apply_async(args=(str(workspace_id), str(document_id)), **PUBLISH_FAST)
 
 
 def retry_delay(retries: int) -> float:
@@ -85,3 +100,22 @@ def ingest_document(self, workspace_id: str, document_id: str) -> None:
             logger.info("document %s: lost the lease or deleted, dropping its chunks", doc)
             return
         ChunksRepository(session).add_all(ws, doc, chunks)
+
+
+@celery_app.task(name="sweep_pending")
+def sweep_pending() -> int:
+    with SessionMaker.begin() as session:
+        stale = DocumentRepository(session).touch_stale_pending_all_workspaces(
+            SWEEP_AFTER, settings.sweep_batch_size
+        )
+    sent = 0
+    for ws, doc in stale:
+        try:
+            enqueue_ingest(ws, doc)
+        except BrokerError as exc:
+            logger.warning("sweep: broker unavailable after %d of %d: %s", sent, len(stale), exc)
+            break
+        sent += 1
+    if stale:
+        logger.info("sweep: re-enqueued %d stale pending documents", sent)
+    return sent

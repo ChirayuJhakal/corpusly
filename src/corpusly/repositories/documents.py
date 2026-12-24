@@ -35,10 +35,10 @@ class DocumentRepository:
         self.session.add(new_document)
         # flush sends the INSERT now; RETURNING fills in id, status and timestamps.
         self.session.flush()
-        from corpusly.worker import ingest_document
+        from corpusly.worker import enqueue_ingest
 
         document_id = new_document.document_id
-        after_commit(self.session, lambda: ingest_document.delay(str(workspace_id), str(document_id)))
+        after_commit(self.session, lambda: enqueue_ingest(workspace_id, document_id))
         return _to_document(new_document)
 
     def get(self, workspace_id: UUID, document_id: UUID) -> Document | None:
@@ -165,3 +165,27 @@ class DocumentRepository:
         return self._from_processing(
             workspace_id, document_id, document_status=DocumentStatusEnum.ready, claim_token=claim_token, error=None
         )
+
+    def touch_stale_pending_all_workspaces(
+        self, older_than: timedelta, limit: int
+    ) -> list[tuple[UUID, UUID]]:
+        stale = (
+            select(Documents.document_id)
+            .where(
+                Documents.document_status == DocumentStatusEnum.pending,
+                Documents.updated_at < func.now() - older_than,
+            )
+            .order_by(Documents.updated_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        stmt = (
+            update(Documents)
+            .where(
+                Documents.document_id.in_(stale.scalar_subquery()),
+                Documents.document_status == DocumentStatusEnum.pending,
+            )
+            .values(updated_at=func.now())
+            .returning(Documents.workspace_id, Documents.document_id)
+        )
+        return [(ws, doc) for ws, doc in self.session.execute(stmt)]

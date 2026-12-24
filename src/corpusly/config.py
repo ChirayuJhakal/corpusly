@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     celery_broker_url: str
     celery_visibility_timeout_seconds: int = 300
     ingest_lease_seconds: int = 60
+    sweep_pending_after_seconds: int = 300
+    sweep_interval_seconds: int = 60
+    sweep_batch_size: int = 100
     model_config = SettingsConfigDict(env_file=".env")
 
 settings = Settings()

@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,5 +44,10 @@ class Documents(Base):
     claim_token: Mapped[UUID | None] = mapped_column(Uuid)
     __table_args__ = (
         Index("ix_documents_workspace_id_created_at", "workspace_id", "created_at"),
+        Index(
+            "ix_documents_pending_updated_at",
+            "updated_at",
+            postgresql_where=text("document_status = 'pending'"),
+        ),
         UniqueConstraint('workspace_id', 'document_id', name='uq_documents_workspace_id_document_id'),
     )

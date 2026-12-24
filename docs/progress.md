@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-21. **Stage 8 (queues) in progress:** steps 1–7 of 9 done; next step 8, enqueue lost after commit.
+Last updated: 2026-12-24. **Stage 8 (queues) in progress:** steps 1–8 of 9 done; next step 9, write-up.
 
 ## Done
 
@@ -243,6 +243,11 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
   - Fix: lease + fencing token. `claim()` also takes `processing` rows with `claimed_at < now() - lease`, sets a new `claim_token`, returns it (migration `fd03d6260961`). `mark_ready` / `release` / `fail` require the token, so a worker that lost its lease writes nothing; transaction 3 runs `mark_ready` first and stops on 0 rows. Celery `acks_late=True`, `reject_on_worker_lost=True`, Redis `visibility_timeout` (300 s) > lease (60 s) and > max backoff (90 s). A claim that finds a live lease schedules a check for when it expires (a new message, so the retry budget isn't used).
   - After (lease 20 s, visibility 60 s): whole worker killed → redelivered, reclaimed at 98 s, `ready` at 107 s. Only the pool child killed → requeued at once, "leased by another worker, checking again in 15 s", reclaimed at 21 s, `ready` at 32 s.
   - Found: the broker was on Redis db 0, shared with the cache and rate limits (earlier queue-length checks read db 1 and meant nothing). Moved to db 1; `.env.example` now lists `JWT_SECRET`, `REDIS_URL`, `CELERY_BROKER_URL`.
+- **Step 8, enqueue lost after commit, done.** Before (server's broker on a dead port, a healthy worker on the real one): `POST` → **500 in 705 ms** (`kombu.exceptions.OperationalError`, not a `RedisError`, raised in `get_session`'s teardown) with the row committed; the client's retry → 500 and a **second document**; both `pending` after 2 min, worker received 0 tasks.
+  - Fix: the `pending` row is the outbox. Publish fails fast (`retry_policy={"max_retries": 0}`: 27 ms then 1 ms; the default policy took 638 ms; `retry=False` took **6,060 ms**); `cleanup_post_commit` also catches the broker error → 202. `sweep_pending` on `celery beat` every 60 s (`expires` = interval): one `UPDATE … SET updated_at = now() … RETURNING` over the oldest `pending` rows older than 5 min (`FOR UPDATE SKIP LOCKED`, batch 100, across all workspaces), commit, then publish. Touching `updated_at` means each document is re-sent at most once per threshold, not once per sweep. Partial index `ix_documents_pending_updated_at` (migration `0734cc8aa6a8`), used by the sweep's plan.
+  - After (threshold 20 s, sweep 10 s, run on `corpusly_test`): `POST` with the broker down → **202 in 110 / 9 ms**; worker + beat started → both documents swept once and `ready` 39 s after upload, 50 chunks each.
+  - `tests/test_sweeper.py` (8 tests), 7 bugs put back, each caught; "subquery ignores status" first survived (the outer `UPDATE` re-checks) but lets old finished rows use up the batch, so it got its own test.
+  - Found: the dev DB's 4,939 seeded `pending` documents (empty content) would be swept and turned `ready` by beat on dev; the after run used `corpusly_test`.
 
 ## Open items
 - **Stage 5 gaps:**
