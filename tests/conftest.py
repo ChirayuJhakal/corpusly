@@ -1,8 +1,10 @@
 import os
 
-os.environ["DATABASE_URL"] = 'postgresql+psycopg://corpusly@localhost:5432/corpusly_test'
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+psycopg://corpusly@localhost:5432/corpusly_test"
+)
 # Redis database 15 for tests; dev uses 0. clean_tables flushes it before each test.
-os.environ["REDIS_URL"] = 'redis://localhost:6379/15'
+os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
 os.environ["CELERY_BROKER_URL"] = 'memory://'
 
 import pytest

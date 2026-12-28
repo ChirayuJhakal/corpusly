@@ -13,6 +13,6 @@ class Settings(BaseSettings):
     sweep_pending_after_seconds: int = 300
     sweep_interval_seconds: int = 60
     sweep_batch_size: int = 100
-    model_config = SettingsConfigDict(env_file=".env")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

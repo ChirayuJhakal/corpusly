@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-24. **Stage 8 (queues) done.** Next: testing.
+Last updated: 2026-12-25. **Stage 8 (queues) done. Stage 9 (testing) deferred.** Now: stage 10, Docker/CI.
 
 ## Done
 
@@ -250,8 +250,21 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
   - Found: the dev DB's 4,939 seeded `pending` documents (empty content) would be swept and turned `ready` by beat on dev; the after run used `corpusly_test`.
 - **Step 9, write-up, done.** `docs/notes/queues.md`; README checkbox; `CLAUDE.md` current stage set to **Testing.**
 
-## Next: testing
-The integration suite against a real database as a stage of its own: what it covers and misses, fixtures and isolation, speed (Argon2 in login-heavy tests), and the gaps recorded below.
+## Deferred: testing (stage 9)
+Skipped on 2026-12-25 at step 1 (coverage audit with `pytest-cov` chosen, not run). Plan kept for later: 1 audit (coverage, gaps), 2 speed (`--durations`, test Argon2 cost), 3 isolation (truncate vs rolled-back transaction; rows left behind by the last test), 4 break: order dependence, 5 flakiness (timing asserts like `< 5` s), 6 fill recorded gaps, 7 fixtures/factories, 8 write-up. Unanswered: what does a covered line prove, and what doesn't it?
+
+## Now: Docker/CI (stage 10)
+Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 break (start order, secrets in the image), 5 CI with service containers, 6 break (failing test, missing env), 7 write-up. Runtime: OrbStack.
+
+- **Step 1, done.** Fresh-clone needs: Postgres (role `corpusly`, `corpusly_test` owned by it), Redis (tests flush db 15), uv, `.env` (`DEBUG`, `JWT_SECRET` for tests). Tests run migrations themselves. Hidden: the test URL has no password and passes only because Homebrew's `pg_hba.conf` is `trust` on localhost (a wrong password: 9 passed). `conftest.py` now reads `TEST_DATABASE_URL` / `TEST_REDIS_URL` (defaults unchanged); both guards still refuse the dev DB and Redis db 0.
+- **Step 2, done.** `Dockerfile`: `python:3.12-slim`, uv 0.12.1 copied in, deps layer (`--frozen --no-dev --no-install-project`, uv cache mount) before `src/`, second sync installs the project, `app` user (uid 1000) with read-only code, uvicorn as PID 1. 1.96 GB → **418 MB**; rebuild after a unique one-line `src/` change 1.3–1.7 s vs 8.2–9.4 s with copy-everything; a `pyproject.toml` change 3.4 s (cache mount). The cache is keyed on content (a repeated edit was a cache hit). One Docker Hub `502` during a build.
+- **Step 3, done.** `compose.yaml`: postgres 17 (volume, `pg_isready`, host port 5433), redis 8 (`redis-cli ping`), `migrate` (one-off `alembic upgrade head`), api (8002, healthcheck), worker, beat (`-s /tmp/celerybeat-schedule`); app services wait for `migrate` to complete and Redis healthy; secrets from `.env` via `${VAR:?}`. Cold start (empty volume) to healthy API **6.5 s**, warm 6.4 s (0 migrations); upload → `ready` in 2.2 s; first beat sweep ran.
+  - Found: worker and beat crash-looped (`ModuleNotFoundError: No module named 'packaging'`), and uploads 500'd. `celery` was declared without `[redis]`; kombu needs `packaging` only for its redis extra, and locally `pytest` (dev) supplied it. Fixed with `celery[redis]`.
+  - Found: pydantic-settings rejects unknown `.env` keys (`POSTGRES_PASSWORD` → `extra_forbidden`), and its error **printed the value**. Settings now `extra="ignore"`; the exposed local password was regenerated with a fresh volume.
+  - Found: one unidentified flaky test (1 failure in 5 full runs). Belongs to the deferred testing stage.
+- **Step 4, breaks, done.**
+  - Secret in an image: `COPY . .` with a fake `.env`, then `RUN rm .env`. In the container: "No such file". `docker history`: `COPY` 12.3 kB, `rm` 0 B. Unpacked layers: the `COPY` layer still holds `JWT_SECRET=FAKE-…`; the next holds only a whiteout `app/.wh..env`. Deleting later never removes a secret; rotate it. The real `corpusly` image: 0 layers contain a `.env`.
+  - Start order: plain `depends_on`, no `migrate`, empty volume. 0.5–1.7 s: `Connection refused` at startup, container exits, restart policy brings it back (1 restart). From 2.9 s: `/health` **200**, `POST /auth/signup` **500**, 72 × `relation "users" does not exist` in 20 s; `compose ps` shows the API simply "Up". It doesn't crash: it reports healthy and fails every real request. `/health` doesn't touch the DB (readiness vs liveness: observability stage).
 
 ## Open items
 - **Stage 5 gaps:**

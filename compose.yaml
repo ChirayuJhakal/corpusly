@@ -1,0 +1,75 @@
+name: corpusly
+
+x-app: &app
+  image: corpusly
+  build: .
+  restart: unless-stopped
+  environment:
+    DEBUG: "false"
+    DATABASE_URL: postgresql+psycopg://corpusly:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/corpusly
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+
+x-after-migrate: &after-migrate
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: corpusly
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: corpusly
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corpusly -d corpusly"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:8
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "8002:8000"
+    depends_on: *after-migrate
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "corpusly.worker", "worker", "--loglevel=info"]
+    depends_on: *after-migrate
+
+  beat:
+    <<: *app
+    command: ["celery", "-A", "corpusly.worker", "beat", "-s", "/tmp/celerybeat-schedule", "--loglevel=info"]
+    depends_on: *after-migrate
+
+volumes:
+  pgdata:
