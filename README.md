@@ -69,7 +69,7 @@ Built in the open, one capability at a time.
 - [x] Redis caching with invalidation across all write paths
 - [x] Async ingestion with retries, backoff and idempotency
 - [ ] Integration test suite against a real database
-- [ ] Containerised, CI on every push
+- [x] Containerised, CI on every push
 - [ ] Structured logging, distributed tracing, health checks
 - [ ] Deployed with a public URL
 - [ ] Load tested, bottleneck identified and fixed, p50/p95/p99 documented
@@ -96,7 +96,8 @@ Failures in this system are documented rather than hidden. Each of the following
 ## Running locally
  
 ```bash
-docker compose up
+cp .env.example .env     # then set JWT_SECRET and POSTGRES_PASSWORD
+docker compose up -d
 ```
  
-Brings up the API, worker, PostgreSQL and Redis. Migrations run on start.
+Brings up PostgreSQL and Redis, runs migrations once, then starts the API (http://localhost:8002), the worker and the beat scheduler.

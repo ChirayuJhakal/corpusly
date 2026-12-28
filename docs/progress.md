@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-25. **Stage 8 (queues) done. Stage 9 (testing) deferred.** Now: stage 10, Docker/CI.
+Last updated: 2026-12-28. **Stage 10 (Docker/CI) done** (step 6, the CI gate, skipped). Stage 9 (testing) deferred. Next: observability.
 
 ## Done
 
@@ -253,7 +253,7 @@ Plan: 1 feel the problem (sync ingestion under load), 2 data model, 3 queue, 4 c
 ## Deferred: testing (stage 9)
 Skipped on 2026-12-25 at step 1 (coverage audit with `pytest-cov` chosen, not run). Plan kept for later: 1 audit (coverage, gaps), 2 speed (`--durations`, test Argon2 cost), 3 isolation (truncate vs rolled-back transaction; rows left behind by the last test), 4 break: order dependence, 5 flakiness (timing asserts like `< 5` s), 6 fill recorded gaps, 7 fixtures/factories, 8 write-up. Unanswered: what does a covered line prove, and what doesn't it?
 
-## Now: Docker/CI (stage 10)
+### Stage 10: Docker/CI (2026-12-25 → 2026-12-28)
 Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 break (start order, secrets in the image), 5 CI with service containers, 6 break (failing test, missing env), 7 write-up. Runtime: OrbStack.
 
 - **Step 1, done.** Fresh-clone needs: Postgres (role `corpusly`, `corpusly_test` owned by it), Redis (tests flush db 15), uv, `.env` (`DEBUG`, `JWT_SECRET` for tests). Tests run migrations themselves. Hidden: the test URL has no password and passes only because Homebrew's `pg_hba.conf` is `trust` on localhost (a wrong password: 9 passed). `conftest.py` now reads `TEST_DATABASE_URL` / `TEST_REDIS_URL` (defaults unchanged); both guards still refuse the dev DB and Redis db 0.
@@ -265,9 +265,16 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
 - **Step 4, breaks, done.**
   - Secret in an image: `COPY . .` with a fake `.env`, then `RUN rm .env`. In the container: "No such file". `docker history`: `COPY` 12.3 kB, `rm` 0 B. Unpacked layers: the `COPY` layer still holds `JWT_SECRET=FAKE-…`; the next holds only a whiteout `app/.wh..env`. Deleting later never removes a secret; rotate it. The real `corpusly` image: 0 layers contain a `.env`.
   - Start order: plain `depends_on`, no `migrate`, empty volume. 0.5–1.7 s: `Connection refused` at startup, container exits, restart policy brings it back (1 restart). From 2.9 s: `/health` **200**, `POST /auth/signup` **500**, 72 × `relation "users" does not exist` in 20 s; `compose ps` shows the API simply "Up". It doesn't crash: it reports healthy and fails every real request. `/health` doesn't touch the DB (readiness vs liveness: observability stage).
-- **Step 5, CI workflow written, not yet run on GitHub.** `.github/workflows/ci.yml`, on push to `main` and on pull requests, three jobs: `lint` (`ruff check .`), `test` (postgres 17 + redis 8 service containers with healthchecks; `TEST_DATABASE_URL` with a CI-only password; `pytest --durations=10`; `alembic check`), `image` (`docker build` + importing `corpusly.main`, `corpusly.worker`, `kombu.transport.redis` without dev deps). Actions `checkout@v7`, `setup-uv@v10` (uv 0.12.1).
+- **Step 5, CI, done.** `.github/workflows/ci.yml`, on push to `main` and on pull requests, three jobs: `lint` (`ruff check .`), `test` (postgres 17 + redis 8 service containers with healthchecks; `TEST_DATABASE_URL` with a CI-only password; `pytest --durations=10`; `alembic check`), `image` (`docker build` + importing `corpusly.main`, `corpusly.worker`, `kombu.transport.redis` without dev deps). Actions `checkout@v7`, `setup-uv@v10` (uv 0.12.1).
   - Rehearsed locally in a clean copy (no `.env`, no `.venv`) with CI-identical containers: lint clean, 172 passed (23 s), `alembic check` clean, image build + imports OK. Against a password-checking Postgres, today's passwordless URL fails with `fe_sendauth: no password supplied` before any test runs. The `image` job's import step fails on the pre-`celery[redis]` dependencies (`No module named 'packaging'`) though the image builds.
   - The CI passwords aren't GitHub secrets: the databases exist only inside the runner for the run and aren't reachable from outside.
+  - On GitHub: first run (`b41fa48`) failed in "Set up job" (`Unable to resolve action astral-sh/setup-uv@v10`): setup-uv has no floating major tag. Both actions now pinned to commit SHAs (`6116f39`). Second run green: lint 7 s, test 58 s, image 22 s.
+  - Pushing: git's stored HTTPS token belonged to a different GitHub account (pull-only on this repo). Personal repos now push over SSH via the `github-personal` host alias with a personal key; `~/.gitconfig` sets the personal identity for remotes matching `git@github-personal:*/**` and `user.useConfigOnly = true`.
+- **Step 6, CI break, skipped (2026-12-28).** CI runs after a push to `main`, so it only reports; nothing stops a failing commit. Planned and not done: a ruleset on `main` (PR required, `lint`/`test`/`image` required, no force-push or deletion, empty bypass), then a PR with a failing test and one without `JWT_SECRET`, confirming the merge is blocked.
+- **Step 7, write-up, done.** `docs/notes/docker-ci.md`; README checkbox and "Running locally"; `CLAUDE.md` current stage set to **Observability.**
+
+## Next: observability (stage 11)
+Not planned yet. Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
 
 ## Open items
 - **Stage 5 gaps:**
@@ -278,6 +285,7 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
 - **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
 - **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later). Credits has no idempotency key (a retry after any post-commit failure double-grants). One warning per request during a Redis outage (log sampling: observability stage). `request.client.host` behind a proxy (deploy stage). Cache-aside race bounded by the 60 s TTL, not closed (version check + `WATCH`/`MULTI` documented).
+- **Stage 10 gaps:** CI doesn't gate `main` (step 6 skipped: ruleset + blocked-PR break). One unidentified flaky test (1 in 5 runs). `extra="ignore"` hides typos in optional settings. Base images pinned by tag, not digest. uv stays in the runtime image.
 - **Stage 8 gaps:** `POST /documents` has no `Idempotency-Key` (a dropped connection after commit still duplicates on retry). Fault injection (`FAIL_TRANSIENT` / `FAIL_PERMANENT` content) lives in production code: gate it behind a setting or remove it with the real embedding API. Fixed 60 s lease (a heartbeat if documents get slower). Recovery after a whole machine dies takes 5+ min (visibility timeout). No queue metrics (observability stage). Dev DB seed: 4,939 `pending` rows would be swept by beat on dev; 5,013 seeded `processing` rows have `claimed_at` NULL and are never reclaimed. Redis persistence not configured. `scripts/load_sync_ingest.py` name is out of date. Celery's `worker_cancel_long_running_tasks_on_connection_loss` default changes in 6.0.
 - Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
 - **Stage 4 gate gaps:** no duplicate-name (409) test; no test for `GET /workspaces/` (`lazy="raise"` only protects tested paths); N+1 has no clean p95 before/after; index and Alembic constraint-removal breaks skipped.
