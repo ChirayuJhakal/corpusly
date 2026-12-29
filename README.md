@@ -70,7 +70,7 @@ Built in the open, one capability at a time.
 - [x] Async ingestion with retries, backoff and idempotency
 - [ ] Integration test suite against a real database
 - [x] Containerised, CI on every push
-- [ ] Structured logging, distributed tracing, health checks
+- [x] Structured logging, distributed tracing, health checks
 - [ ] Deployed with a public URL
 - [ ] Load tested, bottleneck identified and fixed, p50/p95/p99 documented
 **Intelligence**
@@ -100,4 +100,4 @@ cp .env.example .env     # then set JWT_SECRET and POSTGRES_PASSWORD
 docker compose up -d
 ```
  
-Brings up PostgreSQL and Redis, runs migrations once, then starts the API (http://localhost:8002), the worker and the beat scheduler.
+Brings up PostgreSQL and Redis, runs migrations once, then starts the API (http://localhost:8002), the worker, the beat scheduler and Jaeger (traces at http://localhost:16686). `GET /health/ready` reports the database, cache, broker, workers and stuck documents.

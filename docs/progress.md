@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-28. **Stage 10 (Docker/CI) done** (step 6, the CI gate, skipped). Stage 9 (testing) deferred. Next: observability.
+Last updated: 2026-12-29. **Stage 11 (observability) done.** Stage 10 done (CI gate skipped). Stage 9 (testing) deferred. Next: deploy.
 
 ## Done
 
@@ -273,7 +273,7 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
 - **Step 6, CI break, skipped (2026-12-28).** CI runs after a push to `main`, so it only reports; nothing stops a failing commit. Planned and not done: a ruleset on `main` (PR required, `lint`/`test`/`image` required, no force-push or deletion, empty bypass), then a PR with a failing test and one without `JWT_SECRET`, confirming the merge is blocked.
 - **Step 7, write-up, done.** `docs/notes/docker-ci.md`; README checkbox and "Running locally"; `CLAUDE.md` current stage set to **Observability.**
 
-## Now: observability (stage 11)
+### Stage 11: observability (2026-12-28 → 2026-12-29)
 - **Step 1, diagnose with today's signals, done (2026-12-28).** Planted fault: the worker's `CELERY_BROKER_URL` pointed at Redis db 2 while the API and beat published to db 1. A document uploaded at 11:39 (202) stayed `pending` for ~5.7 h with nothing reporting it.
   - API log: only `POST …/documents/ 202`; no document id, and a 202 doesn't prove the publish (it still returns 202 on publish failure since stage 8).
   - Worker log: silent apart from the startup banner (`transport: redis://…/2`), the only line that held the cause.
@@ -309,6 +309,10 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
     - Overhead, same build, back to back (40 uploads, 100 lists): upload 202 p50 11.0 ms on vs 10.6 ms off (noise); list 20 documents p50 4.6 vs 2.8 ms, p95 7.0 vs 3.8 ms (~+1.8 ms for ~4 spans); upload → ready 2048 vs 2047 ms. Lever if it matters: sampling via `OTEL_TRACES_SAMPLER`/`_ARG`, no code change.
     - Open: embeds run sequentially (10 × 200 ms); concurrency there is a RAG-stage decision.
 Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
+- **Step 5, write-up, done.** `docs/notes/observability.md`; README checkbox and run instructions; `CLAUDE.md` current stage set to **Deploy.**
+
+## Next: deploy (stage 12)
+Not planned yet. Recorded inputs: CI doesn't gate `main` (stage 10 step 6); Jaeger stores traces in memory; no metrics or alerting; secrets in env vars visible to `docker inspect`; base images pinned by tag.
 
 ## Open items
 - **Stage 5 gaps:**
@@ -319,6 +323,7 @@ Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 wh
   - `POST /credits` has no auth: anyone can grant. Fixed in the next stage.
 - **Stage 6 gaps:** `JWT_SECRET` must be set wherever the app or tests run (CI later). Swagger's Authorize button won't work: `OAuth2PasswordBearer` sends form fields, login takes JSON. Workspace names are UNIQUE across all tenants, so `POST /workspaces/` 409 tells one tenant another's name exists (per-owner uniqueness or none needs a migration; undecided). Cheaper Argon2 parameters in tests would cut the suite time. Signup's 409 reveals that an email has an account (accepted until there is email verification). Unanswered: which queries hit `members` by `workspace_id` alone?
 - **Stage 7 gaps:** `scripts/race_debits.py` and `scripts/measure_list.py` send no token, so they now get 401 (need signup/login like `measure_requests.py`). `REDIS_URL` must be set wherever the app runs (CI later). Credits has no idempotency key (a retry after any post-commit failure double-grants). One warning per request during a Redis outage (log sampling: observability stage). `request.client.host` behind a proxy (deploy stage). Cache-aside race bounded by the 60 s TTL, not closed (version check + `WATCH`/`MULTI` documented).
+- **Stage 11 gaps:** no metrics (Prometheus dropped from the compressed plan) and no alerting; readiness says *that* no worker answers, not why; queue length reads the `celery` list by name; per-request Redis-outage warning still unthrottled; Jaeger in-memory only; embeds sequential (RAG stage).
 - **Stage 10 gaps:** CI doesn't gate `main` (step 6 skipped: ruleset + blocked-PR break). One unidentified flaky test (1 in 5 runs). `extra="ignore"` hides typos in optional settings. Base images pinned by tag, not digest. uv stays in the runtime image.
 - **Stage 8 gaps:** `POST /documents` has no `Idempotency-Key` (a dropped connection after commit still duplicates on retry). Fault injection (`FAIL_TRANSIENT` / `FAIL_PERMANENT` content) lives in production code: gate it behind a setting or remove it with the real embedding API. Fixed 60 s lease (a heartbeat if documents get slower). Recovery after a whole machine dies takes 5+ min (visibility timeout). No queue metrics (observability stage). Dev DB seed: 4,939 `pending` rows would be swept by beat on dev; 5,013 seeded `processing` rows have `claimed_at` NULL and are never reclaimed. Redis persistence not configured. `scripts/load_sync_ingest.py` name is out of date. Celery's `worker_cancel_long_running_tasks_on_connection_loss` default changes in 6.0.
 - Dev DB has leftover `race-debit-*` workspaces and their ledger entries (cleanup SQL in the `scripts/race_debits.py` docstring), and `timing-*@example.com` / `probe-*@example.com` users and `probe-*` workspaces from manual auth checks.
