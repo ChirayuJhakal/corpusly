@@ -1,5 +1,9 @@
 import time
 
+from opentelemetry import trace
+
+tracer = trace.get_tracer(__name__)
+
 CHUNK_SIZE = 500
 
 EMBED_SECONDS_PER_CHUNK = 0.2
@@ -30,6 +34,7 @@ def embed(chunk: str) -> None:
 
 def ingest(content: str) -> list[str]:
     chunks = chunk_text(content)
-    for chunk in chunks:
-        embed(chunk)
+    for i, chunk in enumerate(chunks):
+        with tracer.start_as_current_span("embed", attributes={"chunk.index": i}):
+            embed(chunk)
     return chunks

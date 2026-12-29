@@ -5,6 +5,7 @@ from uuid import UUID
 
 from celery import Celery, signals
 from kombu.exceptions import OperationalError as BrokerError
+from opentelemetry import trace
 
 from corpusly.config import settings
 from corpusly.database import SessionMaker
@@ -15,6 +16,7 @@ from corpusly.repositories.documents import DocumentRepository
 from corpusly.tracing import setup_tracing
 
 logger = logging.getLogger(__name__)
+tracer = trace.get_tracer(__name__)
 
 MAX_RETRIES = 5
 MAX_BACKOFF_SECONDS = 60
@@ -107,7 +109,9 @@ def ingest_document(self, workspace_id: str, document_id: str) -> None:
         return
 
     try:
-        chunks = ingest(content)
+        with tracer.start_as_current_span("ingest", attributes={"document.chars": len(content)}) as span:
+            chunks = ingest(content)
+            span.set_attribute("document.chunks", len(chunks))
     except PermanentIngestError as exc:
         _fail(ws, doc, token, str(exc))
         return
