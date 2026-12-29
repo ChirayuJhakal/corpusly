@@ -288,6 +288,12 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
   - Break (secrets test): signup logged the user's **Argon2 hash**: SQLAlchemy's `echo` (on with `DEBUG=true`, the local `.env` and test runs) logs query parameters, and its exception messages include them in every environment. Fixed with `hide_parameters=True`. Scan of the rebuilt stack's logs: no password, token, hash or `.env` secret.
   - Tests: 5 in `tests/test_logging.py`; 177 passed. Alembic's `env.py` resets the root level to WARNING during the test schema build, so the test fixture sets INFO itself.
   - Not JSON: Celery's startup banners (printed, not logged).
+- **Step 3, readiness and queue health, done (2026-12-29).** `GET /health/ready` (`corpusly/health.py`): **503** if the database is unreachable or its `alembic_version` isn't the code's head; otherwise 200 with `ok`/`degraded` and a `problems` list. Degraded: cache down, broker down, no worker answers a `control.ping` (0.5 s, `limit=1`), or a document pending longer than `pending_stuck_after_seconds` (600 s, two sweep windows). Also reports `pending_documents`, `oldest_pending_seconds`, `queue_waiting` (`LLEN celery` on the broker). `/health` stays liveness. Compose's api healthcheck uses `/health/ready`. Passing health checks are left out of the access log.
+  - Cost: p50 3.0 ms, p95 3.7 ms on a healthy stack; 552 ms when no worker answers (the ping waits its timeout).
+  - Break 1, step 1's fault replayed (worker on db 2): `degraded`, `workers: 0`, `queue_waiting: 1`, "no worker answered on the broker", 4 s after the upload. Step 1: 5.7 h with no signal.
+  - Break 2, stage 10's start order (API on an empty database): `/health` 200, `/health/ready` **503** `unavailable: UndefinedTable`, Docker status `unhealthy`; after `alembic upgrade head`, 200 and `healthy`. Stage 10: "Up", 200 on `/health`, 72 errors in 20 s.
+  - Tests: 5 in `tests/test_health.py`, 1 added to `test_logging.py`; 183 passed.
+  - Limits: the queue length reads Celery's Redis list by name (`celery`); readiness doesn't say *why* no worker answers.
 Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
 
 ## Open items

@@ -166,6 +166,13 @@ class DocumentRepository:
             workspace_id, document_id, document_status=DocumentStatusEnum.ready, claim_token=claim_token, error=None
         )
 
+    def pending_backlog_all_workspaces(self) -> tuple[int, float | None]:
+        count, oldest = self.session.execute(
+            select(func.count(), func.extract("epoch", func.now() - func.min(Documents.created_at)))
+            .where(Documents.document_status == DocumentStatusEnum.pending)
+        ).one()
+        return count, float(oldest) if oldest is not None else None
+
     def touch_stale_pending_all_workspaces(
         self, older_than: timedelta, limit: int
     ) -> list[tuple[UUID, UUID]]:

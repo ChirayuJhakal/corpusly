@@ -56,7 +56,7 @@ services:
       - "8002:8000"
     depends_on: *after-migrate
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
       interval: 2s
       timeout: 3s
       retries: 15

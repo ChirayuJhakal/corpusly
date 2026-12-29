@@ -51,7 +51,7 @@ def test_one_access_line_per_request(alice: TestClient, log_lines):
 
 
 def test_an_oversized_request_id_is_replaced(client: TestClient, log_lines):
-    response = client.get("/health", headers={"X-Request-ID": "x" * 500})
+    response = client.get("/", headers={"X-Request-ID": "x" * 500})
     request_id = response.headers["X-Request-ID"]
     assert uuid.UUID(request_id)
     assert [a["request_id"] for a in _access(log_lines())] == [request_id]
@@ -104,3 +104,9 @@ def test_logs_hold_no_password_or_token(make_user, log_lines):
     assert PASSWORD not in output
     assert token not in output
     assert "$argon2" not in output
+
+
+def test_passing_health_checks_are_not_logged(client: TestClient, log_lines):
+    client.get("/health")
+    client.get("/health/ready")
+    assert _access(log_lines()) == []

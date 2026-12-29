@@ -3,11 +3,12 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from redis.exceptions import RedisError
 
 from corpusly.config import settings
 from corpusly.database import engine
+from corpusly.health import readiness
 from corpusly.logs import new_context, setup_logging
 from corpusly.redis_client import redis_client
 from corpusly.routes import auth, documents, ledger_entries, workspace
@@ -60,12 +61,21 @@ async def request_context(request: Request, call_next):
         access_log.error("request", extra=_request_fields(request, 500, start))
         raise
     response.headers["X-Request-ID"] = request_id
-    access_log.info("request", extra=_request_fields(request, response.status_code, start))
+    if not (request.url.path.startswith("/health") and response.status_code < 400):
+        access_log.info("request", extra=_request_fields(request, response.status_code, start))
     return response
 
 @app.get("/health")
 def health():
     return {"message": "server running fine"}
+
+
+@app.get("/health/ready")
+def health_ready(response: Response):
+    ready, body = readiness()
+    if not ready:
+        response.status_code = 503
+    return body
 
 @app.get("/")
 def root():
