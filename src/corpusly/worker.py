@@ -12,6 +12,7 @@ from corpusly.ingestion import PermanentIngestError, TransientIngestError, inges
 from corpusly.logs import current, new_context, setup_logging
 from corpusly.repositories.chunks import ChunksRepository
 from corpusly.repositories.documents import DocumentRepository
+from corpusly.tracing import setup_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,11 @@ celery_app.conf.beat_schedule = {
 @signals.setup_logging.connect
 def _configure_logging(**_) -> None:
     setup_logging(settings.log_level)
+
+
+@signals.worker_process_init.connect
+def _init_tracing(**_) -> None:
+    setup_tracing("corpusly-worker")
 
 
 @signals.before_task_publish.connect

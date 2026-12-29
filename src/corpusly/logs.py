@@ -4,6 +4,8 @@ import sys
 import time
 from contextvars import ContextVar
 
+from opentelemetry import trace
+
 _context: ContextVar[dict | None] = ContextVar("log_context", default=None)
 _RECORD_FIELDS = set(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
 
@@ -34,6 +36,10 @@ class JsonFormatter(logging.Formatter):
             **(_context.get() or {}),
             **{k: v for k, v in vars(record).items() if k not in _RECORD_FIELDS},
         }
+        span = trace.get_current_span().get_span_context()
+        if span.is_valid:
+            entry["trace_id"] = format(span.trace_id, "032x")
+            entry["span_id"] = format(span.span_id, "016x")
         if record.exc_info:
             entry["exc"] = self.formatException(record.exc_info)
         return json.dumps(entry, default=str)

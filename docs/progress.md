@@ -294,6 +294,15 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
   - Break 2, stage 10's start order (API on an empty database): `/health` 200, `/health/ready` **503** `unavailable: UndefinedTable`, Docker status `unhealthy`; after `alembic upgrade head`, 200 and `healthy`. Stage 10: "Up", 200 on `/health`, 72 errors in 20 s.
   - Tests: 5 in `tests/test_health.py`, 1 added to `test_logging.py`; 183 passed.
   - Limits: the queue length reads Celery's Redis list by name (`celery`); readiness doesn't say *why* no worker answers.
+- **Step 4, tracing (in progress).** Viewer: Jaeger 2.23 in compose (UI on 16686; OTLP/HTTP 4318 internal only).
+  - Baseline without tracing (40 uploads, 100 lists): upload 202 p50 11.4 / p95 13.5 ms; list 20 documents 3.3 / 5.4 ms; upload → ready 2045 / 2067 ms.
+  - Part 1 (packages, Jaeger service, `OTEL_EXPORTER_OTLP_ENDPOINT`) written by the user; OTLP over HTTP, not gRPC (no `grpcio`).
+  - Part 2 `tracing.py`: no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (tests, CI); BatchSpanProcessor; SQLAlchemy on our engine; Redis only on our `redis_client`: global Redis instrumentation also traced kombu's broker traffic, 3 request-less traces in a 5 s idle wait.
+  - `greenlet` added: the SQLAlchemy instrumentor always hooks `sqlalchemy.ext.asyncio`, which needs greenlet; SQLAlchemy 2.1 made it optional (2.0 installed it). ~1.1 MB.
+  - Part 3: `setup_tracing` also instruments Celery (publish span + `traceparent` in the message headers). API: `FastAPIInstrumentor.instrument_app` with `/health` excluded and ASGI send/receive spans off; `/health/ready` runs under `suppress_instrumentation()` (its SQL/Redis would otherwise be root traces every 2 s). Worker: `setup_tracing` in `worker_process_init` (prefork children; the batch exporter's thread doesn't survive fork).
+  - Result: one upload = one trace across both services (22 spans): API request → SELECTs → INSERT → `apply_async/ingest_document` → worker `run/ingest_document` → claim UPDATE → (≈2 s with no spans: chunk + simulated embedding) → UPDATE ready → 10 single-row chunk INSERTs. Stray traces in 60 s: 0 from ~30 health checks; 1 `PING` + 1 `connect` from API startup; 1 `run/sweep_pending` per minute from beat. Image 418 → 442 MB.
+  - Jaeger 2.23 removed the old `/api/traces` endpoints; scripts use `/api/v3`.
+  - Part 4: `JsonFormatter` adds `trace_id`/`span_id` from the current span (none outside a span or with tracing off). One upload: access line, `ingest queued`, `document ready` and Celery's success line all carry the trace id Jaeger shows; `localhost:16686/trace/<trace_id>` opens it. 184 tests passed.
 Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
 
 ## Open items

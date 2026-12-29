@@ -7,6 +7,7 @@ import pytest
 from celery import signals
 from conftest import PASSWORD
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace import TracerProvider
 
 from corpusly import ingestion
 from corpusly.logs import JsonFormatter
@@ -110,3 +111,15 @@ def test_passing_health_checks_are_not_logged(client: TestClient, log_lines):
     client.get("/health")
     client.get("/health/ready")
     assert _access(log_lines()) == []
+
+
+def test_lines_inside_a_span_carry_its_trace_id(log_lines):
+    tracer = TracerProvider().get_tracer("test")
+    with tracer.start_as_current_span("work") as span:
+        logging.getLogger("corpusly.test").info("inside")
+    logging.getLogger("corpusly.test").info("outside")
+
+    inside, outside = [line for line in log_lines() if line["logger"] == "corpusly.test"]
+    assert inside["trace_id"] == format(span.get_span_context().trace_id, "032x")
+    assert inside["span_id"] == format(span.get_span_context().span_id, "016x")
+    assert "trace_id" not in outside

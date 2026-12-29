@@ -4,6 +4,8 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 from redis.exceptions import RedisError
 
 from corpusly.config import settings
@@ -12,6 +14,7 @@ from corpusly.health import readiness
 from corpusly.logs import new_context, setup_logging
 from corpusly.redis_client import redis_client
 from corpusly.routes import auth, documents, ledger_entries, workspace
+from corpusly.tracing import setup_tracing
 
 setup_logging(settings.log_level)
 logger = logging.getLogger(__name__)
@@ -31,6 +34,8 @@ async def lifespan(app: FastAPI):
     engine.dispose()             # shutdown: runs once, after the last request
 
 app = FastAPI(lifespan=lifespan)
+if setup_tracing("corpusly-api"):
+    FastAPIInstrumentor.instrument_app(app, excluded_urls="/health", exclude_spans=["receive", "send"])
 
 app.include_router(workspace.router)
 app.include_router(documents.router)
@@ -72,7 +77,8 @@ def health():
 
 @app.get("/health/ready")
 def health_ready(response: Response):
-    ready, body = readiness()
+    with suppress_instrumentation():
+        ready, body = readiness()
     if not ready:
         response.status_code = 503
     return body
