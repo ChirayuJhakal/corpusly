@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from corpusly.cache.balance import CachedBalance
 from corpusly.database import SessionMaker
 from corpusly.errors import InvalidToken
+from corpusly.logs import bind
 from corpusly.models.members import ROLE_RANKS, MembersRoleEnum
 from corpusly.redis_client import redis_client
 from corpusly.repositories.auth import AuthRepository
@@ -102,6 +103,7 @@ def get_current_user(token: Annotated[str, Depends(oauth2_scheme)], auth: AuthRe
     user = auth.fetch_user_from_userid(user_id)
     if user is None:
         raise _credentials_error()
+    bind(user_id=str(user_id))
     return user
 
 

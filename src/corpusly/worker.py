@@ -3,12 +3,13 @@ import random
 from datetime import timedelta
 from uuid import UUID
 
-from celery import Celery
+from celery import Celery, signals
 from kombu.exceptions import OperationalError as BrokerError
 
 from corpusly.config import settings
 from corpusly.database import SessionMaker
 from corpusly.ingestion import PermanentIngestError, TransientIngestError, ingest
+from corpusly.logs import current, new_context, setup_logging
 from corpusly.repositories.chunks import ChunksRepository
 from corpusly.repositories.documents import DocumentRepository
 
@@ -30,12 +31,35 @@ celery_app.conf.beat_schedule = {
     }
 }
 
+
+
+@signals.setup_logging.connect
+def _configure_logging(**_) -> None:
+    setup_logging(settings.log_level)
+
+
+@signals.before_task_publish.connect
+def _send_request_id(headers: dict | None = None, **_) -> None:
+    request_id = current("request_id")
+    if request_id and headers is not None:
+        headers.setdefault("request_id", request_id)
+
+
+@signals.task_prerun.connect
+def _task_context(task_id=None, task=None, args=None, **_) -> None:
+    fields = {"request_id": task.request.get("request_id") or task_id, "task": task.name, "task_id": task_id}
+    if task.name == "ingest_document" and args:
+        fields.update(workspace_id=str(args[0]), document_id=str(args[1]))
+    new_context(**fields)
+
+
 PUBLISH_FAST = {"retry": True, "retry_policy": {"max_retries": 0}}
 SWEEP_AFTER = timedelta(seconds=settings.sweep_pending_after_seconds)
 
 
 def enqueue_ingest(workspace_id: UUID, document_id: UUID) -> None:
     ingest_document.apply_async(args=(str(workspace_id), str(document_id)), **PUBLISH_FAST)
+    logger.info("ingest queued", extra={"workspace_id": str(workspace_id), "document_id": str(document_id)})
 
 
 def retry_delay(retries: int) -> float:
@@ -100,6 +124,7 @@ def ingest_document(self, workspace_id: str, document_id: str) -> None:
             logger.info("document %s: lost the lease or deleted, dropping its chunks", doc)
             return
         ChunksRepository(session).add_all(ws, doc, chunks)
+    logger.info("document ready", extra={"chunks": len(chunks), "attempt": self.request.retries + 1})
 
 
 @celery_app.task(name="sweep_pending")

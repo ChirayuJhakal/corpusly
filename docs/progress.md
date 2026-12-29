@@ -273,8 +273,22 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
 - **Step 6, CI break, skipped (2026-12-28).** CI runs after a push to `main`, so it only reports; nothing stops a failing commit. Planned and not done: a ruleset on `main` (PR required, `lint`/`test`/`image` required, no force-push or deletion, empty bypass), then a PR with a failing test and one without `JWT_SECRET`, confirming the merge is blocked.
 - **Step 7, write-up, done.** `docs/notes/docker-ci.md`; README checkbox and "Running locally"; `CLAUDE.md` current stage set to **Observability.**
 
-## Next: observability (stage 11)
-Not planned yet. Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
+## Now: observability (stage 11)
+- **Step 1, diagnose with today's signals, done (2026-12-28).** Planted fault: the worker's `CELERY_BROKER_URL` pointed at Redis db 2 while the API and beat published to db 1. A document uploaded at 11:39 (202) stayed `pending` for ~5.7 h with nothing reporting it.
+  - API log: only `POST …/documents/ 202`; no document id, and a 202 doesn't prove the publish (it still returns 202 on publish failure since stage 8).
+  - Worker log: silent apart from the startup banner (`transport: redis://…/2`), the only line that held the cause.
+  - Redis db 1: 214 messages waiting, one of them the document; 263 `sweep_pending` tasks by recovery. The outbox sweeper is itself a task on the same queue, so recovery was stuck behind the same fault; the row's `updated_at` never moved.
+  - Finding it took four tools (logs, `redis-cli` with the right db and list name, `psql`, the startup banner) and knowledge of the internals; no signal pointed at it. Diagnosis wasn't completed unaided.
+  - Fixed by recreating the worker with the normal config: queue drained, document `ready` with 10 chunks.
+- User asked to pace the stage faster (2026-12-28).
+- **Plan compressed to 5 steps:** 2 logs, 3 readiness + queue health, 4 tracing (small), 5 write-up.
+- **Step 2, structured logs, done (2026-12-28).** `corpusly/logs.py`: JSON lines on stdout (stdlib `logging`, no new dependency) with a per-request/per-task context in a `ContextVar`. Middleware writes one `corpusly.access` line per request (method, route template, status, duration_ms, workspace_id, user_id, request_id; uvicorn's access log off); `X-Request-ID` accepted up to 128 chars. Celery: `before_task_publish` adds `request_id` to the message headers, `task_prerun` restores it with task, task_id, workspace_id, document_id; new `ingest queued` and `document ready` lines. Beat-started tasks use their task id.
+  - Before: one upload, then search the logs. Document id: 0 worker lines (Celery logs only its own task id). Request id: 0 lines anywhere.
+  - After: request id: 4 lines in one search (access 202 62.7 ms → ingest queued → document ready, 10 chunks → task succeeded). Access line ~300 bytes.
+  - Break (secrets test): signup logged the user's **Argon2 hash**: SQLAlchemy's `echo` (on with `DEBUG=true`, the local `.env` and test runs) logs query parameters, and its exception messages include them in every environment. Fixed with `hide_parameters=True`. Scan of the rebuilt stack's logs: no password, token, hash or `.env` secret.
+  - Tests: 5 in `tests/test_logging.py`; 177 passed. Alembic's `env.py` resets the root level to WARNING during the test schema build, so the test fixture sets INFO itself.
+  - Not JSON: Celery's startup banners (printed, not logged).
+Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
 
 ## Open items
 - **Stage 5 gaps:**

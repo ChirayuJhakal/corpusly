@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     debug: bool
+    log_level: str = "INFO"
     database_url: str
     jwt_secret: str
     access_token_ttl_minutes: int = 15
