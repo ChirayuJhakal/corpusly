@@ -6,4 +6,5 @@ __pycache__/
 /docs/ai-engineering-roadmap.md
 /docs/backend_learning_plan.md.docx
 /docs/backend-phase0-tracker.xlsx
+/docs/ai-phase-tracker.xlsx
 celerybeat-schedule*

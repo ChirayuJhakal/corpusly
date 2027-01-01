@@ -1,6 +1,6 @@
 # Progress log
 
-Last updated: 2026-12-29. **Stage 11 (observability) done.** Stage 10 done (CI gate skipped). Stage 9 (testing) deferred. Next: deploy.
+Last updated: 2026-12-30. **AI phase started: stage A1 (LLM call layer).** Deploy (stage 12) paused after step 1/9, blocked on a payment card; load testing paused with it. Stage 11 (observability) done. Stage 10 done (CI gate skipped). Stage 9 (testing) deferred.
 
 ## Done
 
@@ -311,8 +311,35 @@ Plan: 1 feel the problem (fresh-clone setup), 2 Dockerfile, 3 docker compose, 4 
 Original inputs: Recorded inputs: `/health` is liveness only (it answered 200 while every request failed); one warning per request during a Redis outage; no queue metrics (length, oldest `pending`, failure rate).
 - **Step 5, write-up, done.** `docs/notes/observability.md`; README checkbox and run instructions; `CLAUDE.md` current stage set to **Deploy.**
 
-## Next: deploy (stage 12)
-Not planned yet. Recorded inputs: CI doesn't gate `main` (stage 10 step 6); Jaeger stores traces in memory; no metrics or alerting; secrets in env vars visible to `docker inspect`; base images pinned by tag.
+## Paused: deploy (stage 12)
+- **Paused 2026-12-30 after step 1/9** (blocked on a payment card for hosting). Resume at step 0 (CI gate) or 2 (where it runs). Load testing (stage 13) is paused too. The AI tracker comes back to both at week 8 (deploy RAG v1) and week 12 (load test). The audit below still applies to that deploy.
+- **Plan (2026-12-29):** 0 CI gate on `main` (before continuous deploy), 1 audit, 2 choose where it runs, 3 production config, 4 first deploy (x86 image tagged by SHA in GHCR, migrate, run), 5 continuous deploy, 6 break: bad release + rollback, 7 break: migration the running version can't handle (expand/contract), 8 backups + restore, 9 write-up.
+- **Step 1, audit, done (2026-12-30).** Today's `compose.yaml` on a public IP would expose:
+  - Jaeger UI `16686`: no login. Routes, SQL text (values hidden by `hide_parameters`), user and workspace ids, timing. Ids alone don't grant access (membership check, 404).
+  - Postgres `5433`: strong random password, so brute force isn't the risk; the exposure is: a leaked password works from anywhere, pre-auth bugs, connection-slot exhaustion by unauthenticated connections (100 slots, auth timeout 60 s) locking out the API, constant scanning.
+  - API `8002`: plain HTTP, so passwords and bearer tokens readable (and responses modifiable) by anyone on the network path.
+  - Fixes: publish only a TLS endpoint (443, plus 80 for redirects/certificates); reach Postgres and Jaeger over an SSH tunnel. Docker's published ports bypass `ufw` on Linux, so not publishing (or binding to `127.0.0.1`) is the fix, not a firewall rule.
+Earlier inputs: Recorded inputs: CI doesn't gate `main` (stage 10 step 6); Jaeger stores traces in memory; no metrics or alerting; secrets in env vars visible to `docker inspect`; base images pinned by tag.
+
+## AI phase
+Rules, stages and "done when": `docs/ai-phase-plan.md` (imported by `CLAUDE.md`). Calendar and tasks: `docs/ai-phase-tracker.xlsx` (gitignored). The plan maps tracker weeks to stages A1–B3 and lists five places where the plan and the tracker disagree. Tuning experiments go in `docs/experiments.md`.
+
+### Now: A1, LLM call layer (tracker weeks 1–2)
+- **Plan (confirmed 2026-12-30; AI phase starts now, tracker start date moved):**
+  1. AI-phase rules in `CLAUDE.md`.
+  2. Learn: read AI Engineering ch. 1–2 (tokens, sampling, context windows). Pick the provider and model from current docs, with prices and limits checked, not recalled.
+  3. LLM client: one interface, timeout, retries with backoff (which errors are retried, which never), provider set by config, one span per call with model, tokens, cost and prompt version.
+  4. Document summary as a queue job that reuses the worker's claim, retry and `failed` states.
+  5. Ledger charge: reserve before the call, then settle on actual tokens or release on failure. Idempotent per call.
+  6. Break: force a timeout and a 429, and kill the worker after the reply but before the ledger write. Expect no double charge and a clear final state.
+  7. Structured output: Pydantic-validated; invalid output retried once, then `failed`. Break: a tiny output-token limit cuts the JSON off.
+  8. Versioned prompts in the repo; every saved output stores its prompt version and model.
+  9. (Should) Stream over SSE. Break: the client disconnects mid-stream, so the upstream call is cancelled and we decide who pays for the half answer.
+  10. (Should) Zero-shot vs few-shot vs step-by-step on 10 documents, as a short table.
+  11. Stage review (the plan's five questions) and write-up `docs/notes/llm-client.md`.
+- **Done when:** every call has a cost, a trace and a prompt version.
+- **Step 2, in progress (2027-01-01).** Worked out: why reserve (check-then-charge around a slow LLM call is the stage 5 lookup-before-lock race, and a row lock can't be held through external I/O); hold size N = counted input tokens × input price + `max_tokens` × output price, an upper bound, refunded at settle. Provider must offer: usage per call (also when streaming), published per-token prices, an output cap, a way to count input tokens before sending. Next: read ch. 1–2, choose the provider.
+- **Step 1, done (2026-12-30).** `docs/ai-phase-plan.md` added and imported in `CLAUDE.md`, the current stage set to A1, the README checklist rewritten for the AI phase, `docs/experiments.md` started.
 
 ## Open items
 - **Stage 5 gaps:**

@@ -74,11 +74,19 @@ Built in the open, one capability at a time.
 - [ ] Deployed with a public URL
 - [ ] Load tested, bottleneck identified and fixed, p50/p95/p99 documented
 **Intelligence**
-- [ ] Embeddings and vector search over chunks
-- [ ] Hybrid search with reranking
-- [ ] Eval harness: golden dataset, retrieval precision/recall, answer faithfulness
-- [ ] Token cost accounting through the existing ledger
-- [ ] Guardrails and prompt versioning
+- [ ] One LLM client for every model call: timeouts, retries, streaming, versioned prompts, each call traced and charged to the ledger (reserve, then settle or release)
+- [ ] Golden set of hand-written questions (unanswerable, multi-document, exact-term) labelled by source passage, with a held-out split
+- [ ] Ingestion: parse → chunk → embed in the worker into pgvector, retry-safe with no duplicate chunks and no double charges
+- [ ] Hybrid search (Postgres full-text + vector, reciprocal rank fusion) with reranking, scored per question type
+- [ ] Grounded answers: citations checked in code, "I don't know" on weak retrieval, faithfulness scored
+- [ ] Cost and latency per tenant: caching, model routing, time to first token
+- [ ] Guardrails: retrieved text treated as untrusted, prompt-injection attacks as regression tests, per-tenant spend cap
+- [ ] Evals in CI that block quality regressions
+
+**Agents**
+- [ ] Tool-calling agent loop with step, budget and stop limits, no framework
+- [ ] Corpusly search as an MCP server, authenticated and scoped to one tenant
+- [ ] Multi-step agent with idempotent side effects, crash recovery and human approval before anything irreversible
 ---
  
 ## Engineering notes
